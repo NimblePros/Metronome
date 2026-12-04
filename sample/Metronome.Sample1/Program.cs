@@ -3,6 +3,7 @@ using MetricTesting2.Pages;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using NimblePros.Metronome;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -29,7 +30,10 @@ builder.Services.AddHttpClient<IPostsService, PostsService>()
     })
     .AddMetronomeHandler();
 
-builder.Services.AddHttpClient(); // TODO: configure the default client
+// the default client, from IHttpClientFactory.CreateClient()
+// (or call builder.Services.AddMetronomeHandlerToAllHttpClients() to track every client)
+builder.Services.AddHttpClient(Options.DefaultName)
+    .AddMetronomeHandler();
 
 builder.Services.AddHttpClient("Foo")
     .AddMetronomeHandler();
@@ -65,6 +69,13 @@ app.MapGet("/hello", async (IHttpClientFactory factory) =>
   client.BaseAddress = new Uri("https://my-json-server.typicode.com/typicode/demo/");
   await client.GetAsync("posts");
   return Results.Text("Hello World");
+});
+
+app.MapGet("/default-client", async (IHttpClientFactory factory) =>
+{
+  var client = factory.CreateClient();
+  await client.GetAsync("https://my-json-server.typicode.com/typicode/demo/posts");
+  return Results.Text("Called the default client");
 });
 
 app.MapGet("/dapper", async (DbCallCounter counter) =>

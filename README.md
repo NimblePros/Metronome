@@ -38,6 +38,13 @@ if (app.Environment.IsDevelopment())
 }
 ```
 
+`UseMetronomeLoggingMiddleware` logs database and HTTP calls together in a single log statement, and adds the [response header](#http-headers). To log only one kind of call, use one or both of the separate middleware instead. They log, but don't add the header.
+
+```csharp
+app.UseMetronomeDbLoggingMiddleware();   // database calls only
+app.UseMetronomeHttpLoggingMiddleware(); // HTTP calls only
+```
+
 ### EF Core Query Tracking
 
 ```csharp
@@ -84,6 +91,19 @@ builder.Services.AddHttpClient<IPostsService, PostsService>()
     .AddMetronomeHandler();
 ```
 
+The default client, from `IHttpClientFactory.CreateClient()` or `builder.Services.AddHttpClient()`, has the name `Options.DefaultName` (from `Microsoft.Extensions.Options`). To track it, add the handler to that name:
+
+```csharp
+builder.Services.AddHttpClient(Options.DefaultName)
+    .AddMetronomeHandler();
+```
+
+To track every client from `IHttpClientFactory`, including the default client, all named and typed clients, and clients registered by other libraries, use `AddMetronomeHandlerToAllHttpClients`. A client that also calls `AddMetronomeHandler` still counts each call once.
+
+```csharp
+builder.Services.AddMetronomeHandlerToAllHttpClients();
+```
+
 ## Expected Output
 
 ### Log Output
@@ -92,8 +112,15 @@ When hitting individual pages or endpoints, you should see the following output 
 
 ```
 info: NimblePros.Metronome.CombinedCallLoggingMiddleware[0]
+      Database calls: 2, Database time: 6.4678 ms, HTTP calls: 1, HTTP time: 222.3137 ms
+```
+
+Nothing is logged for a request that makes no calls. With the separate middleware, each logs its own line:
+
+```
+info: NimblePros.Metronome.DbCallLoggingMiddleware[0]
       Database calls: 2, Total time: 6.4678 ms
-info: NimblePros.Metronome.CombinedCallLoggingMiddleware[0]
+info: NimblePros.Metronome.HttpCallLoggingMiddleware[0]
       HTTP calls: 1, Total time: 222.3137 ms
 ```
 

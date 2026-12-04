@@ -58,6 +58,13 @@ public sealed class MetronomeIntegrationTests : IAsyncLifetime
       await db.SaveChangesAsync();
       return await db.Items.CountAsync();
     });
+    _app.MapGet("/db-and-http", async (TestDbContext db, IHttpClientFactory factory) =>
+    {
+      db.Items.Add(new Item { Name = "one" });
+      await db.SaveChangesAsync();
+      await factory.CreateClient(StubClient).GetAsync("ping");
+      return await db.Items.CountAsync();
+    });
 
     await _app.StartAsync();
     _client = _app.GetTestClient();
@@ -100,9 +107,10 @@ public sealed class MetronomeIntegrationTests : IAsyncLifetime
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     Assert.Equal("50", ParseHeader(response)["HttpCallCount"]);
 
-    var log = Assert.Single(_logs.GetSnapshot(), r => r.Message.StartsWith("HTTP calls"));
+    var log = Assert.Single(_logs.GetSnapshot(), r => r.Category == typeof(CombinedCallLoggingMiddleware).FullName);
     Assert.Equal(LogLevel.Information, log.Level);
     Assert.Equal("50", log.GetStructuredStateValue("HttpCallCount"));
+    Assert.Equal("0", log.GetStructuredStateValue("DbCallCount"));
   }
 
   [Fact]
@@ -115,8 +123,22 @@ public sealed class MetronomeIntegrationTests : IAsyncLifetime
     Assert.Equal("2", header["DbCallCount"]); // the INSERT and the COUNT
     Assert.Equal("0", header["HttpCallCount"]);
 
-    var log = Assert.Single(_logs.GetSnapshot(), r => r.Message.StartsWith("Database calls"));
+    var log = Assert.Single(_logs.GetSnapshot(), r => r.Category == typeof(CombinedCallLoggingMiddleware).FullName);
     Assert.Equal("2", log.GetStructuredStateValue("DbCallCount"));
+    Assert.Equal("0", log.GetStructuredStateValue("HttpCallCount"));
+  }
+
+  [Fact]
+  public async Task DbAndHttpCalls_AreLoggedInASingleStatement()
+  {
+    var response = await _client.GetAsync("/db-and-http");
+
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    var log = Assert.Single(_logs.GetSnapshot(), r => r.Category == typeof(CombinedCallLoggingMiddleware).FullName);
+    Assert.Equal("2", log.GetStructuredStateValue("DbCallCount"));
+    Assert.Equal("1", log.GetStructuredStateValue("HttpCallCount"));
+    Assert.NotNull(log.GetStructuredStateValue("DbCallDuration"));
+    Assert.NotNull(log.GetStructuredStateValue("HttpCallDuration"));
   }
 
   [Fact]

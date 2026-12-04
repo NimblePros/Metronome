@@ -4,6 +4,10 @@ using Microsoft.Extensions.Logging;
 
 namespace NimblePros.Metronome;
 
+/// <summary>
+/// Logs the database and HTTP calls made during each request in a single log statement, and adds
+/// them to the <see cref="HeaderName"/> response header.
+/// </summary>
 public class CombinedCallLoggingMiddleware
 {
   /// <summary>
@@ -32,14 +36,11 @@ public class CombinedCallLoggingMiddleware
 
     await _next(context);
 
-    if (dbCounter.CallCount > 0)
+    if (dbCounter.CallCount > 0 || httpCounter.CallCount > 0)
     {
-      logger.LogInformation("Database calls: {DbCallCount}, Total time: {DbCallDuration} ms",
-        dbCounter.CallCount, dbCounter.TotalTimeSpan.TotalMilliseconds);
-    }
-    if (httpCounter.CallCount > 0)
-    {
-      logger.LogInformation("HTTP calls: {HttpCallCount}, Total time: {HttpCallDuration} ms",
+      logger.LogInformation(
+        "Database calls: {DbCallCount}, Database time: {DbCallDuration} ms, HTTP calls: {HttpCallCount}, HTTP time: {HttpCallDuration} ms",
+        dbCounter.CallCount, dbCounter.TotalTimeSpan.TotalMilliseconds,
         httpCounter.CallCount, httpCounter.TotalTimeSpan.TotalMilliseconds);
     }
   }
