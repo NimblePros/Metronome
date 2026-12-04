@@ -33,7 +33,8 @@ public static class ServiceRegistrationExtensions
   /// <summary>
   /// Counts the calls made by every client from <c>IHttpClientFactory</c>: the default client, and all
   /// named and typed clients, including those registered by other libraries. Clients that also call
-  /// <see cref="AddMetronomeHandler"/> still count each call once.
+  /// <see cref="AddMetronomeHandler"/> still count each call once. This handler is added before each
+  /// client's own handlers, so for a client with a retry handler, the attempts are counted as one call.
   /// </summary>
   public static IServiceCollection AddMetronomeHandlerToAllHttpClients(this IServiceCollection services)
   {

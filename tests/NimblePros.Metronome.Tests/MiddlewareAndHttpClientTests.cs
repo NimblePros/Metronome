@@ -57,6 +57,7 @@ public sealed class MiddlewareAndHttpClientTests : IAsyncDisposable
       await CreateStubClient(factory, Options.DefaultName).GetAsync("ping");
       return "ok";
     });
+    _app.MapGet("/none", () => "ok");
     _app.MapGet("/client/{name}", async (string name, IHttpClientFactory factory) =>
     {
       await CreateStubClient(factory, name == "default" ? Options.DefaultName : name).GetAsync("ping");
@@ -141,15 +142,18 @@ public sealed class MiddlewareAndHttpClientTests : IAsyncDisposable
   public async Task SeparateMiddleware_LogNothingWhenNoCallsAreMade()
   {
     var client = await StartAppAsync(
-      UseStubPrimaryHandler,
+      services =>
+      {
+        services.AddMetronomeHandlerToAllHttpClients();
+        UseStubPrimaryHandler(services);
+      },
       app =>
       {
         app.UseMetronomeDbLoggingMiddleware();
         app.UseMetronomeHttpLoggingMiddleware();
       });
 
-    // The default client isn't instrumented here, so the HTTP call isn't counted.
-    var response = await client.GetAsync("/client/default");
+    var response = await client.GetAsync("/none");
 
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     Assert.Empty(LogsFrom<DbCallLoggingMiddleware>());

@@ -98,7 +98,7 @@ builder.Services.AddHttpClient(Options.DefaultName)
     .AddMetronomeHandler();
 ```
 
-To track every client from `IHttpClientFactory`, including the default client, all named and typed clients, and clients registered by other libraries, use `AddMetronomeHandlerToAllHttpClients`. A client that also calls `AddMetronomeHandler` still counts each call once.
+To track every client from `IHttpClientFactory`, including the default client, all named and typed clients, and clients registered by other libraries, use `AddMetronomeHandlerToAllHttpClients`. A client that also calls `AddMetronomeHandler` still counts each call once. Because this handler runs before each client's own handlers, a client with a retry handler (such as `AddStandardResilienceHandler`) counts all the attempts as one call. To count each attempt, add `AddMetronomeHandler` to that client after its retry handler, and don't use `AddMetronomeHandlerToAllHttpClients`.
 
 ```csharp
 builder.Services.AddMetronomeHandlerToAllHttpClients();
