@@ -6,6 +6,11 @@ namespace NimblePros.Metronome;
 
 public sealed class HttpCallCountingHandler : DelegatingHandler
 {
+  // Set while a request is passing through a counting handler, so that a client with the handler
+  // added twice (for example by AddMetronomeHandlerToAllHttpClients and AddMetronomeHandler) counts
+  // each call once. It's removed afterwards, so a retry that resends the request is counted again.
+  private static readonly HttpRequestOptionsKey<bool> CountingKey = new("NimblePros.Metronome.Counting");
+
   private readonly IHttpContextAccessor _accessor;
 
   public HttpCallCountingHandler(IHttpContextAccessor accessor)
@@ -20,15 +25,22 @@ public sealed class HttpCallCountingHandler : DelegatingHandler
     // counter is found through the current HttpContext. Calls made outside a request (hosted
     // services, startup code) have no counter and are passed through untracked.
     var counter = _accessor.HttpContext?.RequestServices.GetService<HttpCallCounter>();
-    if (counter is null)
+    if (counter is null || request.Options.TryGetValue(CountingKey, out _))
     {
       return await base.SendAsync(request, cancellationToken);
     }
 
-    var stopwatch = Stopwatch.StartNew();
-    var response = await base.SendAsync(request, cancellationToken);
-    counter.RecordCall(stopwatch.Elapsed);
-
-    return response;
+    request.Options.Set(CountingKey, true);
+    try
+    {
+      var stopwatch = Stopwatch.StartNew();
+      var response = await base.SendAsync(request, cancellationToken);
+      counter.RecordCall(stopwatch.Elapsed);
+      return response;
+    }
+    finally
+    {
+      ((IDictionary<string, object?>)request.Options).Remove(CountingKey.Key);
+    }
   }
 }

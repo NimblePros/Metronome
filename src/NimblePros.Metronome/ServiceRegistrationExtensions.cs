@@ -20,9 +20,26 @@ public static class ServiceRegistrationExtensions
     return services;
   }
 
+  /// <summary>
+  /// Counts the calls made by this named or typed client. To count calls made by the default client from
+  /// <c>IHttpClientFactory.CreateClient()</c>, use <c>services.AddHttpClient(Options.DefaultName).AddMetronomeHandler()</c>,
+  /// or <see cref="AddMetronomeHandlerToAllHttpClients"/> to count every client.
+  /// </summary>
   public static IHttpClientBuilder AddMetronomeHandler(this IHttpClientBuilder builder)
   {
     return builder.AddHttpMessageHandler<HttpCallCountingHandler>();
+  }
+
+  /// <summary>
+  /// Counts the calls made by every client from <c>IHttpClientFactory</c>: the default client, and all
+  /// named and typed clients, including those registered by other libraries. Clients that also call
+  /// <see cref="AddMetronomeHandler"/> still count each call once. This handler is added before each
+  /// client's own handlers, so for a client with a retry handler, the attempts are counted as one call.
+  /// </summary>
+  public static IServiceCollection AddMetronomeHandlerToAllHttpClients(this IServiceCollection services)
+  {
+    services.ConfigureHttpClientDefaults(builder => builder.AddMetronomeHandler());
+    return services;
   }
 
   /// <summary>
