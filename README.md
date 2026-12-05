@@ -64,7 +64,9 @@ builder.Services.AddDbContextFactory<ApplicationDbContext>(options =>
     options.UseSqlite(connectionString).AddMetronomeDbTracking());
 ```
 
-Only calls made during a request are counted. Calls made elsewhere, such as from a hosted service, run as usual without being counted. The `AddMetronomeDbTracking(provider)` overload, used with `(provider, options) => ...`, is still available.
+The service provider argument is no longer needed, but the `AddMetronomeDbTracking(provider)` overload, used with `(provider, options) => ...`, still works.
+
+Only calls made during a request are counted. Calls made elsewhere, such as from a hosted service, run as usual without being counted.
 
 ### Dapper Query Tracking
 

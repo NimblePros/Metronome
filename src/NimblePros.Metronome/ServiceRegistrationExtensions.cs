@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace NimblePros.Metronome;
@@ -44,23 +45,28 @@ public static class ServiceRegistrationExtensions
     return services;
   }
 
-  // HttpContextAccessor keeps the current HttpContext in a static AsyncLocal, so this instance sees the
-  // same request as the one registered by AddMetronome, which is what sets it.
+  // Used when the options are built without an application service provider. HttpContextAccessor keeps the
+  // current HttpContext in a static AsyncLocal, so this instance sees the request set on the registered one.
   private static readonly DbCallCountingInterceptor SharedInterceptor = new(new HttpContextAccessor());
 
   /// <summary>
   /// Adds the interceptor that counts each request's database calls. Works with <c>AddDbContext</c>,
-  /// <c>AddDbContextPool</c>, <c>AddDbContextFactory</c>, and <c>AddPooledDbContextFactory</c>.
-  /// <see cref="AddMetronome"/> must also be called, so that the current request can be found.
+  /// <c>AddDbContextPool</c>, <c>AddDbContextFactory</c>, and <c>AddPooledDbContextFactory</c>, without needing
+  /// the service provider. <see cref="AddMetronome"/> must also be called, so that the current request can be found.
   /// </summary>
   public static DbContextOptionsBuilder AddMetronomeDbTracking(this DbContextOptionsBuilder builder)
   {
-    return builder.AddInterceptors(SharedInterceptor);
+    // AddDbContext and its variants set the application service provider before running the options action,
+    // so the interceptor registered by AddMetronome, which uses the app's IHttpContextAccessor, is used.
+    var interceptor = builder.Options.FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider?
+      .GetService<DbCallCountingInterceptor>();
+    return builder.AddInterceptors(interceptor ?? SharedInterceptor);
   }
 
   /// <summary>
   /// Adds the interceptor registered by <see cref="AddMetronome"/> that counts each request's database
-  /// calls. Kept for compatibility; the overload without <paramref name="provider"/> works the same way.
+  /// calls. Kept for compatibility; the overload without <paramref name="provider"/> does the same and
+  /// doesn't need the provider.
   /// </summary>
   public static DbContextOptionsBuilder AddMetronomeDbTracking(this DbContextOptionsBuilder builder, IServiceProvider provider)
   {

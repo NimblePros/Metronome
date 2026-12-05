@@ -49,14 +49,31 @@ New integration test class `DbContextRegistrationTests` (TestServer + SQLite in-
 
 ## Phase 4: Independent review
 
-- [ ] Separate review agent (fresh context) reviews the full diff for correctness, missed requirements,
+- [x] Separate review agent (fresh context) reviews the full diff for correctness, missed requirements,
       test gaps, security, performance, and accessibility.
-- [ ] Address all significant findings (or record why not, below).
+- [x] Address all significant findings (or record why not, below).
 
 ## Phase 5: Final verification
 
-- [ ] Run `dotnet build && dotnet test && dotnet format --verify-no-changes`; all clean.
+- [x] Run `dotnet build && dotnet test && dotnet format --verify-no-changes`; all clean.
 
 ## Review notes
 
-(filled in after review)
+An independent review agent found nothing significant. Minor findings and what was done:
+
+1. A command finishing after its request's scope was disposed could throw `ObjectDisposedException` from the
+   interceptor. **Fixed:** the lookup catches it and skips counting. Unit test added.
+2. The parameterless overload's shared `new HttpContextAccessor()` would count nothing if the app replaced
+   `IHttpContextAccessor`. **Fixed:** it now uses the DI-registered interceptor from the options' application
+   service provider when available, falling back to the shared instance. Integration test with a custom accessor added.
+3. Breaking changes not labelled in release notes. **Fixed:** constructor/lifetime change and "not counted
+   outside a request" are now labelled breaking.
+4. Test gaps. **Fixed:** added `AddPooledDbContextFactory` without provider; the outside-request test now asserts
+   the manual scope's `DbCallCounter` stays at 0.
+5. Null-check inconsistency with `HttpCallCountingHandler`. **Not changed:** the HTTP handler is out of scope for this issue.
+6. Plan file committed. **Kept:** the repo workflow persists plans in `.claude/plans`; all phases are now checked.
+7. README phrasing. **Fixed:** says the provider argument is no longer needed.
+
+Verification note: `dotnet format --verify-no-changes` on the whole solution reports pre-existing issues in
+`sample/Metronome.Sample1` files that this change doesn't touch (they also fail on `main`). The library and test
+projects pass the format check, and `sample/.../Program.cs` (the one sample file changed) isn't flagged.

@@ -20,8 +20,21 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
     _accessor = accessor;
   }
 
-  private void RecordCall(CommandExecutedEventData eventData) =>
-    _accessor.HttpContext?.RequestServices?.GetService<DbCallCounter>()?.RecordCall(eventData.Duration);
+  private void RecordCall(CommandExecutedEventData eventData) => RecordCall(eventData.Duration);
+
+  internal void RecordCall(TimeSpan duration)
+  {
+    try
+    {
+      _accessor.HttpContext?.RequestServices?.GetService<DbCallCounter>()?.RecordCall(duration);
+    }
+    catch (ObjectDisposedException)
+    {
+      // The command finished just after its request ended (for example, work the request started but
+      // didn't await) and the request's services were disposed. The command already succeeded, so it
+      // isn't counted rather than failing it.
+    }
+  }
 
   public override DbDataReader ReaderExecuted(
       DbCommand command,

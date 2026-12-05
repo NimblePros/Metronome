@@ -28,7 +28,8 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
     AddDbContextPoolWithoutProvider,
     AddDbContextFactoryWithProvider,
     AddDbContextFactoryWithoutProvider,
-    AddPooledDbContextFactory,
+    AddPooledDbContextFactoryWithProvider,
+    AddPooledDbContextFactoryWithoutProvider,
   }
 
   public static TheoryData<Registration> AllRegistrations => new(Enum.GetValues<Registration>());
@@ -38,7 +39,8 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
     Registration.AddDbContextPoolWithoutProvider,
     Registration.AddDbContextFactoryWithProvider,
     Registration.AddDbContextFactoryWithoutProvider,
-    Registration.AddPooledDbContextFactory);
+    Registration.AddPooledDbContextFactoryWithProvider,
+    Registration.AddPooledDbContextFactoryWithoutProvider);
 
   // A shared-cache in-memory database, so each pooled or factory-created context can open its own
   // connection while the keep-alive connection holds the database open.
@@ -88,9 +90,13 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
         services.AddDbContextFactory<TestDbContext>(options =>
           options.UseSqlite(_connectionString).AddMetronomeDbTracking());
         break;
-      case Registration.AddPooledDbContextFactory:
+      case Registration.AddPooledDbContextFactoryWithProvider:
         services.AddPooledDbContextFactory<TestDbContext>((provider, options) =>
           options.UseSqlite(_connectionString).AddMetronomeDbTracking(provider));
+        break;
+      case Registration.AddPooledDbContextFactoryWithoutProvider:
+        services.AddPooledDbContextFactory<TestDbContext>(options =>
+          options.UseSqlite(_connectionString).AddMetronomeDbTracking());
         break;
       default:
         throw new ArgumentOutOfRangeException(nameof(registration));
@@ -100,9 +106,10 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
   private static bool UsesFactory(Registration registration) => registration is
     Registration.AddDbContextFactoryWithProvider or
     Registration.AddDbContextFactoryWithoutProvider or
-    Registration.AddPooledDbContextFactory;
+    Registration.AddPooledDbContextFactoryWithProvider or
+    Registration.AddPooledDbContextFactoryWithoutProvider;
 
-  private async Task<HttpClient> StartAppAsync(Registration registration)
+  private async Task<HttpClient> StartAppAsync(Registration registration, Action<IServiceCollection>? configureServices = null)
   {
     await _keepAlive.OpenAsync();
 
@@ -115,6 +122,7 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
     });
     builder.Logging.ClearProviders();
 
+    configureServices?.Invoke(builder.Services);
     builder.Services.AddMetronome();
     Register(builder.Services, registration);
 
@@ -137,23 +145,24 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
 
     await _app.StartAsync();
 
-    await UseContextOutsideRequestAsync(db => db.Database.EnsureCreatedAsync());
+    await using (var scope = _app.Services.CreateAsyncScope())
+    {
+      await UseContextAsync(scope, db => db.Database.EnsureCreatedAsync());
+    }
 
     return _app.GetTestClient();
   }
 
-  // Uses a context from the root provider, the way a hosted service or startup code would.
-  private async Task<T> UseContextOutsideRequestAsync<T>(Func<TestDbContext, Task<T>> action)
+  // Uses a context from a scope created outside a request, the way a hosted service or startup code would.
+  private static async Task<T> UseContextAsync<T>(AsyncServiceScope scope, Func<TestDbContext, Task<T>> action)
   {
-    var services = _app!.Services;
-    var factory = services.GetService<IDbContextFactory<TestDbContext>>();
+    var factory = scope.ServiceProvider.GetService<IDbContextFactory<TestDbContext>>();
     if (factory is not null)
     {
       await using var db = await factory.CreateDbContextAsync();
       return await action(db);
     }
 
-    await using var scope = services.CreateAsyncScope();
     return await action(scope.ServiceProvider.GetRequiredService<TestDbContext>());
   }
 
@@ -206,9 +215,53 @@ public sealed class DbContextRegistrationTests : IAsyncDisposable
   {
     var client = await StartAppAsync(registration);
 
-    Assert.Equal(1, await UseContextOutsideRequestAsync(db => InsertAndCountAsync(db, inserts: 1)));
+    await using (var scope = _app!.Services.CreateAsyncScope())
+    {
+      Assert.Equal(1, await UseContextAsync(scope, db => InsertAndCountAsync(db, inserts: 1)));
+      Assert.Equal(0, scope.ServiceProvider.GetRequiredService<DbCallCounter>().CallCount);
+    }
 
     // A later request still starts from zero.
     Assert.Equal(1, await GetDbCallCountAsync(client, inserts: 0));
+  }
+
+  [Theory]
+  [InlineData(Registration.AddDbContextWithoutProvider)]
+  [InlineData(Registration.AddDbContextPoolWithoutProvider)]
+  [InlineData(Registration.AddPooledDbContextFactoryWithoutProvider)]
+  public async Task OverloadWithoutProvider_UsesTheAppsHttpContextAccessor(Registration registration)
+  {
+    // Registered before AddMetronome, so it replaces the default accessor.
+    var client = await StartAppAsync(registration,
+      services => services.AddSingleton<IHttpContextAccessor, InstanceHttpContextAccessor>());
+
+    Assert.Equal(3, await GetDbCallCountAsync(client, inserts: 2));
+    Assert.Equal(1, await GetDbCallCountAsync(client, inserts: 0));
+  }
+
+  [Fact]
+  public void Interceptor_SkipsCounting_WhenTheRequestsServicesAreDisposed()
+  {
+    var services = new ServiceCollection().AddScoped<DbCallCounter>().BuildServiceProvider();
+    var scope = services.CreateScope();
+    var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+    scope.Dispose();
+    var interceptor = new DbCallCountingInterceptor(new InstanceHttpContextAccessor { HttpContext = context });
+
+    var exception = Record.Exception(() => interceptor.RecordCall(TimeSpan.FromMilliseconds(1)));
+
+    Assert.Null(exception);
+  }
+
+  // An accessor that keeps the HttpContext in its own field instead of HttpContextAccessor's static storage.
+  private sealed class InstanceHttpContextAccessor : IHttpContextAccessor
+  {
+    private readonly AsyncLocal<HttpContext?> _current = new();
+
+    public HttpContext? HttpContext
+    {
+      get => _current.Value;
+      set => _current.Value = value;
+    }
   }
 }
