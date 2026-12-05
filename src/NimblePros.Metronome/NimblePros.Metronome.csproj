@@ -27,6 +27,10 @@
       * Adds UseMetronomeDbLoggingMiddleware and UseMetronomeHttpLoggingMiddleware to log each kind of call separately
       * The combined middleware logs database and HTTP calls in a single log statement
       * Adds AddMetronomeHandlerToAllHttpClients, which tracks every IHttpClientFactory client, including the default client
+      * EF Core tracking works with AddDbContextPool, AddDbContextFactory, and AddPooledDbContextFactory, still counted per request
+      * Adds AddMetronomeDbTracking() without a service provider argument
+      * Breaking: DbCallCountingInterceptor takes IHttpContextAccessor instead of DbCallCounter, and is registered as a singleton
+      * Breaking: EF Core calls made outside an HTTP request (for example, in a scope created by a hosted service) are no longer counted
     </PackageReleaseNotes>
     <Version>0.5.0</Version>
     <AssemblyName>NimblePros.Metronome</AssemblyName>
