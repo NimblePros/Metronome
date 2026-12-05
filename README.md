@@ -48,13 +48,23 @@ app.UseMetronomeHttpLoggingMiddleware(); // HTTP calls only
 ### EF Core Query Tracking
 
 ```csharp
-builder.Services.AddDbContext<ApplicationDbContext>((provider, options) =>
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlite(connectionString) // or any other provider
-        .AddMetronomeDbTracking(provider)
+        .AddMetronomeDbTracking()
     );
 ```
 
-Use the `AddDbContext` overload that takes the service provider, as shown. `AddDbContextPool` and `AddDbContextFactory` aren't supported, because they build the options once and share them across requests.
+`AddDbContextPool`, `AddDbContextFactory`, and `AddPooledDbContextFactory` work the same way, and calls are still counted per request:
+
+```csharp
+builder.Services.AddDbContextPool<ApplicationDbContext>(options =>
+    options.UseSqlite(connectionString).AddMetronomeDbTracking());
+
+builder.Services.AddDbContextFactory<ApplicationDbContext>(options =>
+    options.UseSqlite(connectionString).AddMetronomeDbTracking());
+```
+
+Only calls made during a request are counted. Calls made elsewhere, such as from a hosted service, run as usual without being counted. The `AddMetronomeDbTracking(provider)` overload, used with `(provider, options) => ...`, is still available.
 
 ### Dapper Query Tracking
 

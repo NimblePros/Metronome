@@ -10,9 +10,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 var connectionString = builder.Configuration.GetConnectionString("SqliteConnection") ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
-builder.Services.AddDbContext<ApplicationDbContext>((provider, options) =>
+// AddDbContextPool and AddDbContextFactory work with AddMetronomeDbTracking too.
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlite(connectionString)
-    .AddMetronomeDbTracking(provider)
+    .AddMetronomeDbTracking()
     );
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 
