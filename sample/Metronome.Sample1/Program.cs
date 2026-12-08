@@ -1,4 +1,5 @@
 ﻿using MetricTesting2.Data;
+using Dapper;
 using MetricTesting2.Pages;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
@@ -79,10 +80,11 @@ app.MapGet("/default-client", async (IHttpClientFactory factory) =>
   return Results.Text("Called the default client");
 });
 
-app.MapGet("/dapper", async (DbCallCounter counter) =>
+// Every Dapper or ADO.NET call through a connection wrapped with WithMetronome() is counted.
+app.MapGet("/dapper", async () =>
 {
-  await using var connection = new SqliteConnection(connectionString);
-  var roleCount = await connection.ExecuteScalarAsync<int>(counter, "SELECT COUNT(*) FROM AspNetRoles");
+  await using var connection = new SqliteConnection(connectionString).WithMetronome();
+  var roleCount = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM AspNetRoles");
   return Results.Text($"Role count: {roleCount}");
 });
 

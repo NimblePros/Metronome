@@ -1,7 +1,6 @@
 ﻿using System.Data.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace NimblePros.Metronome;
 
@@ -9,7 +8,9 @@ namespace NimblePros.Metronome;
 /// Records each EF Core command on the current request's <see cref="DbCallCounter"/>. The counter is found
 /// through the current <see cref="HttpContext"/> for each command, so one interceptor can be shared by
 /// pooled contexts and contexts from a factory, whose options are built once and used by every request.
-/// Commands run outside a request (hosted services, startup code) are not counted.
+/// Commands run outside a request (hosted services, startup code) are not counted. Commands run on a connection
+/// wrapped with <see cref="DbConnectionExtensions.WithMetronome(DbConnection, bool)"/> are already counted by the
+/// wrapper, so they aren't counted again here.
 /// </summary>
 public class DbCallCountingInterceptor : DbCommandInterceptor
 {
@@ -20,28 +21,22 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
     _accessor = accessor;
   }
 
-  private void RecordCall(CommandExecutedEventData eventData) => RecordCall(eventData.Duration);
-
-  internal void RecordCall(TimeSpan duration)
+  private void RecordCall(DbCommand command, CommandExecutedEventData eventData)
   {
-    try
+    if (command is not MetronomeDbCommand)
     {
-      _accessor.HttpContext?.RequestServices?.GetService<DbCallCounter>()?.RecordCall(duration);
-    }
-    catch (ObjectDisposedException)
-    {
-      // The command finished just after its request ended (for example, work the request started but
-      // didn't await) and the request's services were disposed. The command already succeeded, so it
-      // isn't counted rather than failing it.
+      RecordCall(eventData.Duration);
     }
   }
+
+  internal void RecordCall(TimeSpan duration) => DbCallRecorder.RecordCall(_accessor, duration);
 
   public override DbDataReader ReaderExecuted(
       DbCommand command,
       CommandExecutedEventData eventData,
       DbDataReader result)
   {
-    RecordCall(eventData);
+    RecordCall(command, eventData);
     return base.ReaderExecuted(command, eventData, result);
   }
 
@@ -51,7 +46,7 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
       DbDataReader result,
       CancellationToken cancellationToken = default)
   {
-    RecordCall(eventData);
+    RecordCall(command, eventData);
     return await base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
   }
 
@@ -60,7 +55,7 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
       CommandExecutedEventData eventData,
       int result)
   {
-    RecordCall(eventData);
+    RecordCall(command, eventData);
     return base.NonQueryExecuted(command, eventData, result);
   }
 
@@ -70,7 +65,7 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
       int result,
       CancellationToken cancellationToken = default)
   {
-    RecordCall(eventData);
+    RecordCall(command, eventData);
     return await base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
   }
 
@@ -79,7 +74,7 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
       CommandExecutedEventData eventData,
       object? result)
   {
-    RecordCall(eventData);
+    RecordCall(command, eventData);
     return base.ScalarExecuted(command, eventData, result);
   }
 
@@ -89,7 +84,7 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
       object? result,
       CancellationToken cancellationToken = default)
   {
-    RecordCall(eventData);
+    RecordCall(command, eventData);
     return await base.ScalarExecutedAsync(command, eventData, result, cancellationToken);
   }
 }
