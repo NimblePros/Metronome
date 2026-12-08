@@ -1,4 +1,4 @@
-# Metronome by NimblePros
+﻿# Metronome by NimblePros
 
 [![Build and Test](https://github.com/NimblePros/Metronome/actions/workflows/ci.yml/badge.svg)](https://github.com/NimblePros/Metronome/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/v/NimblePros.Metronome.svg)](https://www.nuget.org/packages/NimblePros.Metronome)
@@ -85,6 +85,14 @@ public class OrdersService(DbConnection connection)
 ```
 
 As with EF Core tracking, only commands that succeed during a request are counted, and a reader is timed until it is returned, not until all its rows are read. `QueryMultiple` counts as one call. Transactions started on the wrapped connection can be passed to its commands as usual. For provider-specific APIs that need the provider's own connection type, such as `SqlBulkCopy`, use `InnerConnection`; commands run directly on it aren't counted. Don't give a wrapped connection to EF Core along with `AddMetronomeDbTracking`, or its calls are counted twice.
+
+Code that checks the connection's type sees `MetronomeDbConnection` instead of the provider's connection, which has some limits:
+
+- Dapper only sends arrays as native array parameters to connections it recognizes by type name, such as `NpgsqlConnection`. On a wrapped Npgsql connection it expands an array into a list, so a query like `WHERE id = ANY(@ids)` fails. Use `IN @ids`, or the [counter argument](#passing-the-counter-alternative) for those queries.
+- `CreateBatch()` isn't supported, so `DbBatch` calls aren't available or counted.
+- Commands made through the provider's `DbProviderFactory`, or on `InnerConnection`, aren't counted.
+
+Oracle's `BindByName`, `FetchSize`, and `InitialLONGFetchSize` command settings, which Dapper sets, are passed through to the provider's command.
 
 #### Passing the counter (alternative)
 

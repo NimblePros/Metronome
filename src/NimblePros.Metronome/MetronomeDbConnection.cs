@@ -11,6 +11,11 @@ namespace NimblePros.Metronome;
 /// counted with no change to call sites. Create one with <see cref="DbConnectionExtensions.WithMetronome(DbConnection)"/>.
 /// As with EF Core tracking, only commands that succeed are counted, commands run outside a request are not
 /// counted, and a reader is timed until it is returned, not until its rows are read.
+/// <para>
+/// Code that checks the connection's type sees this wrapper instead of the provider's connection. For example,
+/// Dapper only passes arrays as native parameters for connections named like <c>NpgsqlConnection</c>, so on a
+/// wrapped Npgsql connection it expands them into a list (<c>ANY(@ids)</c> then fails). Batches aren't supported.
+/// </para>
 /// </summary>
 public class MetronomeDbConnection : DbConnection
 {
@@ -56,7 +61,12 @@ public class MetronomeDbConnection : DbConnection
   public override string DataSource => InnerConnection.DataSource;
   public override string ServerVersion => InnerConnection.ServerVersion;
   public override ConnectionState State => InnerConnection.State;
+
+  // Batches aren't wrapped, so they couldn't be counted; CreateBatch() throws NotSupportedException.
   public override bool CanCreateBatch => false;
+
+  // Objects made by the provider's factory work on the inner connection and aren't counted.
+  protected override DbProviderFactory? DbProviderFactory => DbProviderFactories.GetFactory(InnerConnection);
 
   public override void ChangeDatabase(string databaseName) => InnerConnection.ChangeDatabase(databaseName);
 
@@ -96,8 +106,9 @@ public class MetronomeDbConnection : DbConnection
     if (disposing && !_innerDisposed)
     {
       _innerDisposed = true;
-      InnerConnection.StateChange -= OnInnerStateChange;
+      // Unsubscribed afterwards, so the Closed event raised by disposing an open connection is passed on.
       InnerConnection.Dispose();
+      InnerConnection.StateChange -= OnInnerStateChange;
     }
     base.Dispose(disposing);
   }
@@ -107,8 +118,8 @@ public class MetronomeDbConnection : DbConnection
     if (!_innerDisposed)
     {
       _innerDisposed = true;
-      InnerConnection.StateChange -= OnInnerStateChange;
       await InnerConnection.DisposeAsync().ConfigureAwait(false);
+      InnerConnection.StateChange -= OnInnerStateChange;
     }
     // Raises Disposed; the inner connection is already disposed.
     Dispose();

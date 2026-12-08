@@ -261,6 +261,125 @@ public sealed class MetronomeDbConnectionTests : IDisposable
   }
 
   [Fact]
+  public void StateChange_IsRaisedByTheWrapper_IncludingOnDispose()
+  {
+    var connection = new SqliteConnection("Data Source=:memory:").WithMetronome(_accessor);
+    var events = new List<(object Sender, ConnectionState State)>();
+    connection.StateChange += (sender, e) => events.Add((sender, e.CurrentState));
+
+    connection.Open();
+    connection.Dispose();
+
+    Assert.Equal([(connection, ConnectionState.Open), (connection, ConnectionState.Closed)], events);
+  }
+
+  [Fact]
+  public async Task AsyncDisposeOfAnUncommittedTransaction_RollsBack()
+  {
+    await using (var transaction = await _connection.BeginTransactionAsync())
+    {
+      await _connection.ExecuteAsync("DELETE FROM Orders", transaction: transaction);
+    }
+
+    Assert.Equal(2, _connection.ExecuteScalar<int>("SELECT COUNT(*) FROM Orders"));
+  }
+
+  [Fact]
+  public async Task CommandDisposeAsync_DisposesTheInnerCommand()
+  {
+    var command = (MetronomeDbCommand)_connection.CreateCommand();
+    var disposed = 0;
+    command.InnerCommand.Disposed += (_, _) => disposed++;
+
+    await command.DisposeAsync();
+    command.Dispose();
+
+    Assert.Equal(1, disposed);
+  }
+
+  [Fact]
+  public void CommandTransaction_IsClearedWhenTheProviderClearsIt()
+  {
+    using var transaction = _connection.BeginTransaction();
+    using var command = _connection.CreateCommand();
+    command.Transaction = transaction;
+
+    ((MetronomeDbCommand)command).InnerCommand.Transaction = null;
+
+    Assert.Null(command.Transaction);
+  }
+
+  [Fact]
+  public void CommandConnection_CanBeSetToAnUnwrappedConnection()
+  {
+    using var other = new SqliteConnection("Data Source=:memory:");
+    other.Open();
+    using var command = _connection.CreateCommand();
+    command.Connection = other;
+    command.CommandText = "SELECT 1";
+
+    Assert.Same(other, command.Connection);
+    Assert.Equal(1L, command.ExecuteScalar());
+    Assert.Equal(0, Counter.CallCount);
+  }
+
+  [Fact]
+  public void ProviderFactory_IsTheInnerConnections()
+  {
+    Assert.Same(SqliteFactory.Instance, DbProviderFactories.GetFactory(_connection));
+  }
+
+  private sealed class OracleLikeCommand : DbCommand
+  {
+    public bool BindByName { get; set; }
+    public long FetchSize { get; set; }
+    public int InitialLONGFetchSize { get; set; }
+
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public override string CommandText { get; set; } = "";
+    public override int CommandTimeout { get; set; }
+    public override CommandType CommandType { get; set; }
+    public override bool DesignTimeVisible { get; set; }
+    public override UpdateRowSource UpdatedRowSource { get; set; }
+    protected override DbConnection? DbConnection { get; set; }
+    protected override DbParameterCollection DbParameterCollection => throw new NotSupportedException();
+    protected override DbTransaction? DbTransaction { get; set; }
+    public override void Cancel() { }
+    public override int ExecuteNonQuery() => 0;
+    public override object? ExecuteScalar() => null;
+    public override void Prepare() { }
+    protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
+    protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new NotSupportedException();
+  }
+
+  [Fact]
+  public void ProviderCommandSettings_AreForwardedWhenTheProviderHasThem()
+  {
+    var inner = new OracleLikeCommand();
+    using var command = new MetronomeDbCommand(inner, _connection)
+    {
+      BindByName = true,
+      FetchSize = 1024,
+      InitialLONGFetchSize = -1,
+    };
+
+    Assert.True(inner.BindByName);
+    Assert.Equal(1024, inner.FetchSize);
+    Assert.Equal(-1, inner.InitialLONGFetchSize);
+    Assert.True(command.BindByName);
+  }
+
+  [Fact]
+  public void ProviderCommandSettings_AreIgnoredWhenTheProviderLacksThem()
+  {
+    using var command = (MetronomeDbCommand)_connection.CreateCommand();
+
+    command.BindByName = true;
+
+    Assert.False(command.BindByName);
+  }
+
+  [Fact]
   public async Task ConcurrentCalls_AreAllRecorded()
   {
     const int callsPerTask = 200;

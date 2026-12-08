@@ -10,6 +10,7 @@ namespace NimblePros.Metronome;
 public class MetronomeDbTransaction : DbTransaction
 {
   private readonly MetronomeDbConnection _connection;
+  private bool _innerDisposed;
 
   internal MetronomeDbTransaction(DbTransaction innerTransaction, MetronomeDbConnection connection)
   {
@@ -51,10 +52,22 @@ public class MetronomeDbTransaction : DbTransaction
 
   protected override void Dispose(bool disposing)
   {
-    if (disposing)
+    if (disposing && !_innerDisposed)
     {
+      _innerDisposed = true;
       InnerTransaction.Dispose();
     }
     base.Dispose(disposing);
+  }
+
+  public override async ValueTask DisposeAsync()
+  {
+    // An uncommitted transaction is rolled back here, so the provider's async rollback is used.
+    if (!_innerDisposed)
+    {
+      _innerDisposed = true;
+      await InnerTransaction.DisposeAsync().ConfigureAwait(false);
+    }
+    Dispose();
   }
 }

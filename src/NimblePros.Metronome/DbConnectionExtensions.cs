@@ -17,7 +17,7 @@ public static class DbConnectionExtensions
   /// <summary>
   /// Wraps the connection so that every command run through it is counted on the <see cref="DbCallCounter"/>
   /// of the request found through <paramref name="accessor"/>. Returns the connection unchanged if it is
-  /// already wrapped.
+  /// already wrapped, in which case it keeps the accessor it was wrapped with.
   /// </summary>
   public static MetronomeDbConnection WithMetronome(this DbConnection connection, IHttpContextAccessor accessor) =>
     connection as MetronomeDbConnection ?? new MetronomeDbConnection(connection, accessor);

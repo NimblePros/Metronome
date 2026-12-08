@@ -1,7 +1,9 @@
-﻿using System.Data;
+﻿using System.Collections.Concurrent;
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 
 namespace NimblePros.Metronome;
 
@@ -11,8 +13,13 @@ namespace NimblePros.Metronome;
 /// </summary>
 public class MetronomeDbCommand : DbCommand
 {
+  // Provider-specific settings that Dapper sets when it finds them on the command's type, such as Oracle's
+  // BindByName. They're forwarded to the inner command when its type has them.
+  private static readonly ConcurrentDictionary<(Type, string), PropertyInfo?> ProviderProperties = new();
+
   private MetronomeDbConnection? _connection;
   private MetronomeDbTransaction? _transaction;
+  private bool _innerDisposed;
 
   internal MetronomeDbCommand(DbCommand innerCommand, MetronomeDbConnection connection)
   {
@@ -67,13 +74,50 @@ public class MetronomeDbCommand : DbCommand
 
   protected override DbTransaction? DbTransaction
   {
-    get => _transaction ?? InnerCommand.Transaction;
+    // The provider may clear its transaction once it completes; only report the wrapper while it's still set.
+    get => _transaction is not null && ReferenceEquals(InnerCommand.Transaction, _transaction.InnerTransaction)
+      ? _transaction
+      : InnerCommand.Transaction;
     set
     {
       _transaction = value as MetronomeDbTransaction;
       InnerCommand.Transaction = _transaction?.InnerTransaction ?? value;
     }
   }
+
+  /// <summary>Forwarded to the inner command if it has this property (for example, Oracle); otherwise ignored.</summary>
+  public bool BindByName
+  {
+    get => GetProviderProperty<bool>(nameof(BindByName));
+    set => SetProviderProperty(nameof(BindByName), value);
+  }
+
+  /// <summary>Forwarded to the inner command if it has this property (for example, Oracle); otherwise ignored.</summary>
+  public int InitialLONGFetchSize
+  {
+    get => GetProviderProperty<int>(nameof(InitialLONGFetchSize));
+    set => SetProviderProperty(nameof(InitialLONGFetchSize), value);
+  }
+
+  /// <summary>Forwarded to the inner command if it has this property (for example, Oracle); otherwise ignored.</summary>
+  public long FetchSize
+  {
+    get => GetProviderProperty<long>(nameof(FetchSize));
+    set => SetProviderProperty(nameof(FetchSize), value);
+  }
+
+  private PropertyInfo? FindProviderProperty(string name, Type type) =>
+    ProviderProperties.GetOrAdd((InnerCommand.GetType(), name), static key =>
+    {
+      var property = key.Item1.GetProperty(key.Item2, BindingFlags.Public | BindingFlags.Instance);
+      return property is { CanRead: true, CanWrite: true } ? property : null;
+    }) is { } found && found.PropertyType == type ? found : null;
+
+  private T GetProviderProperty<T>(string name) where T : struct =>
+    FindProviderProperty(name, typeof(T))?.GetValue(InnerCommand) is T value ? value : default;
+
+  private void SetProviderProperty<T>(string name, T value) where T : struct =>
+    FindProviderProperty(name, typeof(T))?.SetValue(InnerCommand, value);
 
   protected override DbParameterCollection DbParameterCollection => InnerCommand.Parameters;
 
@@ -87,60 +131,72 @@ public class MetronomeDbCommand : DbCommand
 
   public override int ExecuteNonQuery()
   {
-    var stopwatch = Stopwatch.StartNew();
+    var start = Stopwatch.GetTimestamp();
     var result = InnerCommand.ExecuteNonQuery();
-    RecordCall(stopwatch);
+    RecordCall(start);
     return result;
   }
 
   public override async Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
   {
-    var stopwatch = Stopwatch.StartNew();
+    var start = Stopwatch.GetTimestamp();
     var result = await InnerCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    RecordCall(stopwatch);
+    RecordCall(start);
     return result;
   }
 
   public override object? ExecuteScalar()
   {
-    var stopwatch = Stopwatch.StartNew();
+    var start = Stopwatch.GetTimestamp();
     var result = InnerCommand.ExecuteScalar();
-    RecordCall(stopwatch);
+    RecordCall(start);
     return result;
   }
 
   public override async Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken)
   {
-    var stopwatch = Stopwatch.StartNew();
+    var start = Stopwatch.GetTimestamp();
     var result = await InnerCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-    RecordCall(stopwatch);
+    RecordCall(start);
     return result;
   }
 
   protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
   {
-    var stopwatch = Stopwatch.StartNew();
+    var start = Stopwatch.GetTimestamp();
     var result = InnerCommand.ExecuteReader(behavior);
-    RecordCall(stopwatch);
+    RecordCall(start);
     return result;
   }
 
   protected override async Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
   {
-    var stopwatch = Stopwatch.StartNew();
+    var start = Stopwatch.GetTimestamp();
     var result = await InnerCommand.ExecuteReaderAsync(behavior, cancellationToken).ConfigureAwait(false);
-    RecordCall(stopwatch);
+    RecordCall(start);
     return result;
   }
 
-  private void RecordCall(Stopwatch stopwatch) => _connection?.RecordCall(stopwatch.Elapsed);
+  private void RecordCall(long startTimestamp) => _connection?.RecordCall(Stopwatch.GetElapsedTime(startTimestamp));
 
   protected override void Dispose(bool disposing)
   {
-    if (disposing)
+    if (disposing && !_innerDisposed)
     {
+      _innerDisposed = true;
       InnerCommand.Dispose();
     }
     base.Dispose(disposing);
+  }
+
+  public override async ValueTask DisposeAsync()
+  {
+    if (!_innerDisposed)
+    {
+      _innerDisposed = true;
+      await InnerCommand.DisposeAsync().ConfigureAwait(false);
+    }
+    // Raises Disposed; the inner command is already disposed.
+    Dispose();
   }
 }

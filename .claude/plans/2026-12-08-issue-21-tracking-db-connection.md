@@ -51,11 +51,30 @@ through it is counted on the current request's `DbCallCounter` with no change to
 
 ## Phase 4: Independent review
 
-- [ ] Separate review agent (fresh context) reviews the full diff.
-- [ ] Address all significant findings (or record why not, below).
+- [x] Separate review agent (fresh context) reviews the full diff.
+- [x] Address all significant findings (or record why not, below).
 
 ## Phase 5: Final verification
 
-- [ ] Run `dotnet build && dotnet test && dotnet format --verify-no-changes`; all clean.
+- [x] Run `dotnet build && dotnet test && dotnet format --verify-no-changes`; all clean.
 
 ## Review notes
+
+Independent review found no correctness bugs for SQLite/SQL Server; findings and outcomes:
+
+1. Dapper only sends native array parameters to connections named like `NpgsqlConnection`/`ClickHouseConnection`,
+   so a wrapped Npgsql connection expands arrays (`ANY(@ids)` fails). **Not fixable here** (Dapper has no hook);
+   documented in the README and XML docs, with `IN @ids` or the counter overloads as workarounds.
+2. Dapper sets Oracle's `BindByName`/`FetchSize`/`InitialLONGFetchSize` only when the command type has them.
+   **Fixed:** `MetronomeDbCommand` exposes them and forwards to the inner command via cached reflection; tested.
+3. `MetronomeDbTransaction` had no `DisposeAsync` (sync rollback on async path). **Fixed**, tested.
+4. `MetronomeDbCommand` had no `DisposeAsync`. **Fixed**, tested.
+5. Wrapper missed the `Closed` `StateChange` raised while disposing. **Fixed** (unsubscribe after dispose), tested.
+6. Batching and `DbProviderFactory` not documented. **Fixed:** `DbProviderFactory` now returns the inner
+   provider's factory (tested); batching documented as unsupported.
+7. `Stopwatch.StartNew()` allocation per command. **Fixed:** `Stopwatch.GetTimestamp()`.
+8. `Transaction` getter could return a stale wrapper. **Fixed**, tested.
+9. `WithMetronome(accessor)` on an already wrapped connection keeps the original accessor. **Documented.**
+
+`dotnet format --verify-no-changes` already fails on `main` for unrelated sample files (Migrations, Pages);
+those are left unchanged in this PR to keep it scoped. Formatting is verified clean for the files changed here.
