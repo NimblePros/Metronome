@@ -1,7 +1,6 @@
 ﻿using System.Data.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace NimblePros.Metronome;
 
@@ -22,19 +21,7 @@ public class DbCallCountingInterceptor : DbCommandInterceptor
 
   private void RecordCall(CommandExecutedEventData eventData) => RecordCall(eventData.Duration);
 
-  internal void RecordCall(TimeSpan duration)
-  {
-    try
-    {
-      _accessor.HttpContext?.RequestServices?.GetService<DbCallCounter>()?.RecordCall(duration);
-    }
-    catch (ObjectDisposedException)
-    {
-      // The command finished just after its request ended (for example, work the request started but
-      // didn't await) and the request's services were disposed. The command already succeeded, so it
-      // isn't counted rather than failing it.
-    }
-  }
+  internal void RecordCall(TimeSpan duration) => DbCallRecorder.RecordCall(_accessor, duration);
 
   public override DbDataReader ReaderExecuted(
       DbCommand command,

@@ -68,13 +68,29 @@ The service provider argument is no longer needed, but the `AddMetronomeDbTracki
 
 Only calls made during a request are counted. Calls made elsewhere, such as from a hosted service, run as usual without being counted.
 
-### Dapper Query Tracking
+### Dapper and ADO.NET Tracking
 
-Inject the scoped `DbCallCounter` and pass it as the first argument of a Dapper call. Calls are counted with any EF Core calls in the same request.
+Wrap the connection once, where you create it, with `WithMetronome()`. Every command run through the wrapped connection is counted with any EF Core calls in the same request, whether it comes from Dapper (including multi-mapping queries and `QueryMultiple`) or from plain ADO.NET. Call sites don't change.
 
 ```csharp
 using NimblePros.Metronome;
 
+builder.Services.AddScoped<DbConnection>(_ => new SqlConnection(connectionString).WithMetronome());
+
+public class OrdersService(DbConnection connection)
+{
+  public Task<IEnumerable<Order>> ListAsync(int customerId) =>
+    connection.QueryAsync<Order>("SELECT * FROM Orders WHERE CustomerId = @customerId", new { customerId });
+}
+```
+
+As with EF Core tracking, only commands that succeed during a request are counted, and a reader is timed until it is returned, not until all its rows are read. `QueryMultiple` counts as one call. Transactions started on the wrapped connection can be passed to its commands as usual. For provider-specific APIs that need the provider's own connection type, such as `SqlBulkCopy`, use `InnerConnection`; commands run directly on it aren't counted. Don't give a wrapped connection to EF Core along with `AddMetronomeDbTracking`, or its calls are counted twice.
+
+#### Passing the counter (alternative)
+
+Instead of wrapping the connection, you can inject the scoped `DbCallCounter` and pass it as the first argument of a Dapper call. Don't combine this with a wrapped connection, or the call is counted twice.
+
+```csharp
 public class OrdersService(IDbConnection connection, DbCallCounter counter)
 {
   public Task<IEnumerable<Order>> ListAsync(int customerId) =>
@@ -82,7 +98,7 @@ public class OrdersService(IDbConnection connection, DbCallCounter counter)
 }
 ```
 
-Available with sync and async versions: `Query<T>`, `QueryFirst<T>`, `QueryFirstOrDefault<T>`, `QuerySingle<T>`, `QuerySingleOrDefault<T>`, `Execute`, and `ExecuteScalar<T>`. Other Dapper methods, such as multi-mapping queries and `QueryMultiple`, are not tracked.
+Available with sync and async versions: `Query<T>`, `QueryFirst<T>`, `QueryFirstOrDefault<T>`, `QuerySingle<T>`, `QuerySingleOrDefault<T>`, `Execute`, and `ExecuteScalar<T>`. Other Dapper methods, such as multi-mapping queries and `QueryMultiple`, are not tracked this way. These wrappers time a query until its rows are read.
 
 ### HttpClient Tracking
 

@@ -20,6 +20,7 @@
     <PackageReleaseNotes>
       * Targets net10.0 and net11.0
       * Adds Dapper extensions that track db calls
+      * Adds WithMetronome(), a wrapping DbConnection that tracks every Dapper and ADO.NET call made through it, with no counter argument
       * AddMetronome() registers IHttpContextAccessor, so apps without Identity work
       * HTTP calls made outside a request are no longer an error, and concurrent calls are all counted
       * Fixes the format of the NimblePros.Metronome response header
