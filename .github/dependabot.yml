@@ -1,0 +1,42 @@
+# Keeps NuGet packages and GitHub Actions current.
+# https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directories:
+      - "/src/NimblePros.Metronome"
+      - "/tests/NimblePros.Metronome.Tests"
+      - "/sample/Metronome.Sample1"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      # Each EF Core or ASP.NET Core release is one PR across all projects and target frameworks.
+      ef-core:
+        patterns:
+          - "Microsoft.EntityFrameworkCore*"
+      aspnetcore:
+        patterns:
+          - "Microsoft.AspNetCore*"
+      xunit:
+        patterns:
+          - "xunit*"
+    ignore:
+      # These packages are versioned with .NET. Projects deliberately reference 10.0.x for net10.0
+      # and 11.0.x for net11.0, so a major bump would move a target framework onto the wrong release.
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.AspNetCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
