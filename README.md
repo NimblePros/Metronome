@@ -84,7 +84,31 @@ public class OrdersService(DbConnection connection)
 }
 ```
 
-As with EF Core tracking, only commands that succeed during a request are counted, and a reader is timed until it is returned, not until all its rows are read. `QueryMultiple` counts as one call. Transactions started on the wrapped connection can be passed to its commands as usual. For provider-specific APIs that need the provider's own connection type, such as `SqlBulkCopy`, use `InnerConnection`; commands run directly on it aren't counted. Don't give a wrapped connection to EF Core along with `AddMetronomeDbTracking`, or its calls are counted twice.
+As with EF Core tracking, only commands that succeed during a request are counted, and a reader is timed until it is returned, not until all its rows are read. `QueryMultiple` counts as one call. Transactions started on the wrapped connection can be passed to its commands as usual. For provider-specific APIs that need the provider's own connection type, such as `SqlBulkCopy`, use `InnerConnection`; commands run directly on it aren't counted.
+
+#### Using Dapper alongside EF Core
+
+Every call is counted once however the two are combined, so you can choose whichever setup suits your app.
+
+**Separate connections (simplest).** Give EF Core the connection string, so it opens its own connection, tracked by `AddMetronomeDbTracking`. Register a wrapped connection for Dapper:
+
+```csharp
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
+    options.UseSqlServer(connectionString).AddMetronomeDbTracking());
+
+builder.Services.AddScoped<DbConnection>(_ => new SqlConnection(connectionString).WithMetronome());
+```
+
+**Dapper on the DbContext's connection.** To run Dapper on the same connection as EF Core, for example to share a transaction, wrap `GetDbConnection()` with `ownsConnection: false`. That way, disposing the wrapper doesn't dispose the connection EF Core is still using. Pass EF Core's transaction to Dapper as usual:
+
+```csharp
+await using var transaction = await db.Database.BeginTransactionAsync();
+var connection = db.Database.GetDbConnection().WithMetronome(ownsConnection: false);
+
+await connection.ExecuteAsync(sql, param, transaction: transaction.GetDbTransaction());
+```
+
+**EF Core on a wrapped connection.** If you give EF Core a wrapped connection (`options.UseSqlServer(wrappedConnection)`), the wrapper counts its calls, and `AddMetronomeDbTracking` skips them, so they aren't counted twice. You don't need `AddMetronomeDbTracking` in this case, but it does no harm.
 
 Code that checks the connection's type sees `MetronomeDbConnection` instead of the provider's connection, which has some limits:
 
@@ -96,7 +120,7 @@ Oracle's `BindByName`, `FetchSize`, and `InitialLONGFetchSize` command settings,
 
 #### Passing the counter (alternative)
 
-Instead of wrapping the connection, you can inject the scoped `DbCallCounter` and pass it as the first argument of a Dapper call. Don't combine this with a wrapped connection, or the call is counted twice.
+Instead of wrapping the connection, you can inject the scoped `DbCallCounter` and pass it as the first argument of a Dapper call. On a wrapped connection, the wrapper counts the call instead, so it isn't counted twice.
 
 ```csharp
 public class OrdersService(IDbConnection connection, DbCallCounter counter)

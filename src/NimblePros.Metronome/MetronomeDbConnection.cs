@@ -8,7 +8,7 @@ namespace NimblePros.Metronome;
 /// <summary>
 /// A <see cref="DbConnection"/> that wraps another connection and records every command it runs on the
 /// current request's <see cref="DbCallCounter"/>, so Dapper and plain ADO.NET calls made through it are
-/// counted with no change to call sites. Create one with <see cref="DbConnectionExtensions.WithMetronome(DbConnection)"/>.
+/// counted with no change to call sites. Create one with <see cref="DbConnectionExtensions.WithMetronome(DbConnection, bool)"/>.
 /// As with EF Core tracking, only commands that succeed are counted, commands run outside a request are not
 /// counted, and a reader is timed until it is returned, not until its rows are read.
 /// <para>
@@ -24,18 +24,31 @@ public class MetronomeDbConnection : DbConnection
   private static readonly IHttpContextAccessor SharedAccessor = new HttpContextAccessor();
 
   private readonly IHttpContextAccessor _accessor;
+  private readonly bool _ownsConnection;
 
-  public MetronomeDbConnection(DbConnection innerConnection)
-    : this(innerConnection, SharedAccessor)
+  /// <param name="innerConnection">The connection to wrap.</param>
+  /// <param name="ownsConnection">
+  /// Whether disposing this wrapper disposes <paramref name="innerConnection"/>. Pass <see langword="false"/> when
+  /// something else manages the connection, such as the connection of an EF Core <c>DbContext</c>.
+  /// </param>
+  public MetronomeDbConnection(DbConnection innerConnection, bool ownsConnection = true)
+    : this(innerConnection, SharedAccessor, ownsConnection)
   {
   }
 
-  public MetronomeDbConnection(DbConnection innerConnection, IHttpContextAccessor accessor)
+  /// <param name="innerConnection">The connection to wrap.</param>
+  /// <param name="accessor">Finds the current request, whose <see cref="DbCallCounter"/> records the calls.</param>
+  /// <param name="ownsConnection">
+  /// Whether disposing this wrapper disposes <paramref name="innerConnection"/>. Pass <see langword="false"/> when
+  /// something else manages the connection, such as the connection of an EF Core <c>DbContext</c>.
+  /// </param>
+  public MetronomeDbConnection(DbConnection innerConnection, IHttpContextAccessor accessor, bool ownsConnection = true)
   {
     ArgumentNullException.ThrowIfNull(innerConnection);
     ArgumentNullException.ThrowIfNull(accessor);
     InnerConnection = innerConnection;
     _accessor = accessor;
+    _ownsConnection = ownsConnection;
     InnerConnection.StateChange += OnInnerStateChange;
   }
 
@@ -107,7 +120,10 @@ public class MetronomeDbConnection : DbConnection
     {
       _innerDisposed = true;
       // Unsubscribed afterwards, so the Closed event raised by disposing an open connection is passed on.
-      InnerConnection.Dispose();
+      if (_ownsConnection)
+      {
+        InnerConnection.Dispose();
+      }
       InnerConnection.StateChange -= OnInnerStateChange;
     }
     base.Dispose(disposing);
@@ -118,7 +134,10 @@ public class MetronomeDbConnection : DbConnection
     if (!_innerDisposed)
     {
       _innerDisposed = true;
-      await InnerConnection.DisposeAsync().ConfigureAwait(false);
+      if (_ownsConnection)
+      {
+        await InnerConnection.DisposeAsync().ConfigureAwait(false);
+      }
       InnerConnection.StateChange -= OnInnerStateChange;
     }
     // Raises Disposed; the inner connection is already disposed.

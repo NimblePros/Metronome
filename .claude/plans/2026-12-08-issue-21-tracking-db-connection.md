@@ -78,3 +78,20 @@ Independent review found no correctness bugs for SQLite/SQL Server; findings and
 
 `dotnet format --verify-no-changes` already fails on `main` for unrelated sample files (Migrations, Pages);
 those are left unchanged in this PR to keep it scoped. Formatting is verified clean for the files changed here.
+
+## Follow-up: EF Core and Dapper together (PR feedback)
+
+The README only warned that a wrapped connection given to EF Core double counts, with no setup guidance, and
+wrapping `dbContext.Database.GetDbConnection()` would dispose EF Core's connection along with the wrapper.
+
+- [x] `DbCallCountingInterceptor` skips commands that are `MetronomeDbCommand`, so EF Core on a wrapped
+      connection counts each call once.
+- [x] `DapperExtensions` counter overloads don't record on a wrapped connection, so they never double count.
+- [x] `ownsConnection` parameter (default true) on `MetronomeDbConnection` / `WithMetronome()`; false leaves
+      the inner connection undisposed.
+- [x] Tests (`EfCoreAndDapperTests`): EF Core on a wrapped connection, Dapper on the context's connection with
+      `ownsConnection: false`, Dapper joining EF's transaction, counter overload on a wrapped connection.
+      Mutation-checked: disabling the interceptor skip fails the EF test (8 vs 6).
+- [x] README "Using Dapper alongside EF Core" section with the three setups; release note.
+- [x] Verify: build, 89/89 tests on net10.0 and net11.0, format clean outside the pre-existing sample files.
+

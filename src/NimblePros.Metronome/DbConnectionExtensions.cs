@@ -11,14 +11,19 @@ public static class DbConnectionExtensions
   /// must also be called, so that the current request can be found. Returns the connection unchanged if it
   /// is already wrapped.
   /// </summary>
-  public static MetronomeDbConnection WithMetronome(this DbConnection connection) =>
-    connection as MetronomeDbConnection ?? new MetronomeDbConnection(connection);
+  /// <param name="connection">The connection to wrap.</param>
+  /// <param name="ownsConnection">
+  /// Whether disposing the wrapper disposes <paramref name="connection"/>. Pass <see langword="false"/> to wrap a
+  /// connection that something else manages, such as <c>dbContext.Database.GetDbConnection()</c>.
+  /// </param>
+  public static MetronomeDbConnection WithMetronome(this DbConnection connection, bool ownsConnection = true) =>
+    connection as MetronomeDbConnection ?? new MetronomeDbConnection(connection, ownsConnection);
 
   /// <summary>
   /// Wraps the connection so that every command run through it is counted on the <see cref="DbCallCounter"/>
   /// of the request found through <paramref name="accessor"/>. Returns the connection unchanged if it is
   /// already wrapped, in which case it keeps the accessor it was wrapped with.
   /// </summary>
-  public static MetronomeDbConnection WithMetronome(this DbConnection connection, IHttpContextAccessor accessor) =>
-    connection as MetronomeDbConnection ?? new MetronomeDbConnection(connection, accessor);
+  public static MetronomeDbConnection WithMetronome(this DbConnection connection, IHttpContextAccessor accessor, bool ownsConnection = true) =>
+    connection as MetronomeDbConnection ?? new MetronomeDbConnection(connection, accessor, ownsConnection);
 }
