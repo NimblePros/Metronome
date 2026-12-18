@@ -68,4 +68,11 @@ internal sealed class MetronomeOptionsSource
 
   public static MetronomeOptions For(HttpContext context) =>
     context.RequestServices.GetRequiredService<MetronomeOptionsSource>().Current;
+
+  /// <summary>
+  /// Whether calls should be counted, read from <paramref name="requestServices"/> so that components built
+  /// outside the app's container (such as the shared EF Core interceptor) see the app's options.
+  /// </summary>
+  public static bool IsEnabled(IServiceProvider requestServices) =>
+    requestServices.GetService<MetronomeOptionsSource>()?.Current.Enabled ?? true;
 }

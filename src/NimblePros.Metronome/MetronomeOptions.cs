@@ -16,6 +16,13 @@ public class MetronomeOptions
   public const string SectionName = "Metronome";
 
   /// <summary>
+  /// Turns Metronome on or off. Defaults to <see langword="true"/>. When <see langword="false"/>, the middleware
+  /// passes requests straight through, without logging or adding the response header, and database and HTTP
+  /// calls aren't counted. Bound from a reloadable configuration source, it can be switched without a restart.
+  /// </summary>
+  public bool Enabled { get; set; } = true;
+
+  /// <summary>
   /// The level of each request's summary log line. Defaults to <see cref="LogLevel.Information"/>.
   /// <see cref="LogLevel.None"/> turns the summary off, even when a threshold is exceeded.
   /// </summary>
@@ -78,6 +85,11 @@ public class MetronomeOptions
 
   internal bool ShouldTrack(HttpContext context)
   {
+    if (!Enabled)
+    {
+      return false;
+    }
+
     var path = context.Request.Path;
     foreach (var excluded in ExcludePaths)
     {

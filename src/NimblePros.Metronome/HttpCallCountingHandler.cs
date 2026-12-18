@@ -23,8 +23,12 @@ public sealed class HttpCallCountingHandler : DelegatingHandler
   {
     // Handlers are created by IHttpClientFactory outside the request scope, so the request's
     // counter is found through the current HttpContext. Calls made outside a request (hosted
-    // services, startup code) have no counter and are passed through untracked.
-    var counter = _accessor.HttpContext?.RequestServices.GetService<HttpCallCounter>();
+    // services, startup code) have no counter and are passed through untracked, as are all calls
+    // while MetronomeOptions.Enabled is off.
+    var services = _accessor.HttpContext?.RequestServices;
+    var counter = services is not null && MetronomeOptionsSource.IsEnabled(services)
+      ? services.GetService<HttpCallCounter>()
+      : null;
     if (counter is null || request.Options.TryGetValue(CountingKey, out _))
     {
       return await base.SendAsync(request, cancellationToken);
