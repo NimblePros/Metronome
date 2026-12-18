@@ -86,7 +86,13 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
       return "ok";
     });
     _app.MapGet("/none", () => "ok");
-    _app.MapGet("/{**path}", async (MetronomeIntegrationTests.TestDbContext db) => await db.Items.CountAsync());
+    // Any other path makes one database call and one HTTP call.
+    _app.MapGet("/{**path}", async (MetronomeIntegrationTests.TestDbContext db, IHttpClientFactory factory) =>
+    {
+      await db.Items.CountAsync();
+      await factory.CreateClient().GetAsync("http://stub.test/ping");
+      return "ok";
+    });
 
     await _app.StartAsync();
 
@@ -319,7 +325,12 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
   [InlineData("/other", true)]
   public async Task ExcludePaths_SkipMatchingRequests(string path, bool tracked)
   {
-    var client = await StartAppAsync(options => options.ExcludePaths = ["/health"], app =>
+    var client = await StartAppAsync(options =>
+    {
+      options.ExcludePaths = ["/health"];
+      // Excluded requests aren't logged even with this on.
+      options.LogRequestsWithNoCalls = true;
+    }, app =>
     {
       Combined(app);
       Separate(app);
@@ -330,6 +341,7 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
     Assert.Equal(tracked, response.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
     Assert.Equal(tracked ? 1 : 0, LogsFrom<CombinedCallLoggingMiddleware>().Count);
     Assert.Equal(tracked ? 1 : 0, LogsFrom<DbCallLoggingMiddleware>().Count);
+    Assert.Equal(tracked ? 1 : 0, LogsFrom<HttpCallLoggingMiddleware>().Count);
   }
 
   [Fact]
@@ -342,18 +354,20 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
         Separate(app);
       });
 
-    using var skipped = new HttpRequestMessage(HttpMethod.Get, "/db");
+    using var skipped = new HttpRequestMessage(HttpMethod.Get, "/db-and-http");
     skipped.Headers.Add("X-Skip", "1");
     var skippedResponse = await client.SendAsync(skipped);
     Assert.Equal(HttpStatusCode.OK, skippedResponse.StatusCode);
     Assert.False(skippedResponse.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
     Assert.Empty(LogsFrom<CombinedCallLoggingMiddleware>());
     Assert.Empty(LogsFrom<DbCallLoggingMiddleware>());
+    Assert.Empty(LogsFrom<HttpCallLoggingMiddleware>());
 
-    var trackedResponse = await GetOkAsync(client, "/db");
+    var trackedResponse = await GetOkAsync(client, "/db-and-http");
     Assert.True(trackedResponse.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
     Assert.Single(LogsFrom<CombinedCallLoggingMiddleware>());
     Assert.Single(LogsFrom<DbCallLoggingMiddleware>());
+    Assert.Single(LogsFrom<HttpCallLoggingMiddleware>());
   }
 
   [Fact]
@@ -380,11 +394,12 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
 
     await GetOkAsync(client, "/none");
     var dbResponse = await GetOkAsync(client, "/db");
-    await GetOkAsync(client, "/metrics");
+    var excludedResponse = await GetOkAsync(client, "/metrics");
 
     var logs = LogsFrom<CombinedCallLoggingMiddleware>();
     Assert.Equal([LogLevel.Debug, LogLevel.Warning], logs.Select(l => l.Level));
     Assert.True(dbResponse.Headers.Contains("X-Metronome"));
+    Assert.False(excludedResponse.Headers.Contains("X-Metronome"));
   }
 
   public static TheoryData<Action<MetronomeOptions>, string> InvalidOptions => new()
@@ -397,7 +412,11 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
     { o => o.ResponseHeaderName = "Bad Header", nameof(MetronomeOptions.ResponseHeaderName) },
     { o => o.ResponseHeaderName = "Bad:Header", nameof(MetronomeOptions.ResponseHeaderName) },
     { o => o.ExcludePaths = ["health"], nameof(MetronomeOptions.ExcludePaths) },
+    { o => o.ResponseHeaderName = "Content-Type", nameof(MetronomeOptions.ResponseHeaderName) },
+    { o => o.ResponseHeaderName = "set-cookie", nameof(MetronomeOptions.ResponseHeaderName) },
     { o => o.ExcludePaths = [""], nameof(MetronomeOptions.ExcludePaths) },
+    { o => o.ExcludePaths = ["/health/"], nameof(MetronomeOptions.ExcludePaths) },
+    { o => o.ExcludePaths = ["/"], nameof(MetronomeOptions.ExcludePaths) },
     { o => o.LogLevel = (LogLevel)42, nameof(MetronomeOptions.LogLevel) },
   };
 
@@ -408,6 +427,81 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
     var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => StartAppAsync(configure));
 
     Assert.Contains(optionName, exception.Message);
+  }
+
+  [Fact]
+  public async Task InvalidConfiguration_FailsAtStartup()
+  {
+    var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => StartAppWithBuilderAsync(builder =>
+    {
+      builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+      {
+        ["Metronome:DbCallCountWarningThreshold"] = "0",
+      });
+      builder.Services.AddMetronome(builder.Configuration.GetSection(MetronomeOptions.SectionName));
+    }));
+
+    Assert.Contains(nameof(MetronomeOptions.DbCallCountWarningThreshold), exception.Message);
+  }
+
+  [Fact]
+  public async Task ReloadedConfiguration_AppliesToLaterRequests_AndInvalidValuesKeepTheLastValidOptions()
+  {
+    var source = new ReloadableConfigurationSource();
+    var client = await StartAppWithBuilderAsync(builder =>
+    {
+      ((IConfigurationBuilder)builder.Configuration).Add(source);
+      builder.Services.AddMetronome(builder.Configuration.GetSection(MetronomeOptions.SectionName));
+    });
+
+    await GetOkAsync(client, "/db");
+    source.Provider.SetAndReload("Metronome:LogLevel", "Debug");
+    await GetOkAsync(client, "/db");
+
+    // Invalid values from a reload don't fail requests; the last valid options (Debug) are kept.
+    source.Provider.SetAndReload("Metronome:DbCallCountWarningThreshold", "0");
+    await GetOkAsync(client, "/db");
+    var response = await GetOkAsync(client, "/db");
+
+    Assert.True(response.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
+    Assert.Equal(
+      [LogLevel.Information, LogLevel.Debug, LogLevel.Debug, LogLevel.Debug],
+      LogsFrom<CombinedCallLoggingMiddleware>().Select(l => l.Level));
+    // Logged once for the invalid options, not once per request.
+    var warning = Assert.Single(LogsFrom<MetronomeOptionsSource>());
+    Assert.Equal(LogLevel.Warning, warning.Level);
+    Assert.Contains(nameof(MetronomeOptions.DbCallCountWarningThreshold), warning.Message);
+  }
+
+  [Fact]
+  public async Task AddMetronome_CalledTwice_CombinesTheOptions()
+  {
+    var client = await StartAppWithBuilderAsync(builder =>
+    {
+      builder.Services.AddMetronome(options => options.LogLevel = LogLevel.Debug);
+      builder.Services.AddMetronome(options => options.AddResponseHeader = false);
+    });
+
+    var response = await GetOkAsync(client, "/db");
+
+    Assert.Equal(LogLevel.Debug, Assert.Single(LogsFrom<CombinedCallLoggingMiddleware>()).Level);
+    Assert.False(response.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
+  }
+
+  private sealed class ReloadableConfigurationSource : IConfigurationSource
+  {
+    public ReloadableConfigurationProvider Provider { get; } = new();
+
+    public IConfigurationProvider Build(IConfigurationBuilder builder) => Provider;
+  }
+
+  private sealed class ReloadableConfigurationProvider : ConfigurationProvider
+  {
+    public void SetAndReload(string key, string value)
+    {
+      Data[key] = value;
+      OnReload();
+    }
   }
 
   private sealed class StubHandler : HttpMessageHandler

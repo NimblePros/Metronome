@@ -59,7 +59,7 @@ builder.Services.AddMetronome(options =>
 });
 ```
 
-Or bind them from configuration, such as `appsettings.json`. Changes to a source that reloads apply to later requests without a restart.
+Or bind them from configuration, such as `appsettings.json`. Pass the `Metronome` section, not the whole configuration. Changes to a source that reloads apply to later requests without a restart.
 
 ```csharp
 builder.Services.AddMetronome(builder.Configuration.GetSection("Metronome"));
@@ -90,11 +90,13 @@ builder.Services.AddMetronome(builder.Configuration.GetSection("Metronome"));
 | `HttpCallCountWarningThreshold` | none | Log the summary at `Warning` when a request makes more HTTP calls than this. |
 | `HttpDurationWarningThreshold` | none | Log the summary at `Warning` when a request's HTTP calls take longer than this in total. |
 | `AddResponseHeader` | `true` | Whether `UseMetronomeLoggingMiddleware` adds the response header. |
-| `ResponseHeaderName` | `NimblePros.Metronome` | Name of the response header. |
-| `ExcludePaths` | none | Path prefixes of requests that aren't logged or given the header. Each starts with `/` and matches whole segments, ignoring case: `/health` matches `/health/ready` but not `/healthz`. |
+| `ResponseHeaderName` | `NimblePros.Metronome` | Name of the response header. It can't be a standard header, such as `Content-Type`. |
+| `ExcludePaths` | none | Path prefixes of requests that aren't logged or given the header. Each starts with `/`, doesn't end with `/`, and matches whole segments, ignoring case: `/health` matches `/health/ready` but not `/healthz`. |
 | `ShouldTrackRequest` | none | Code only. Return `false` for requests that shouldn't be logged or given the header. |
 
-The thresholds help the slow or chatty requests (such as N+1 queries) stand out. A summary over a threshold is logged at `Warning`, or at `LogLevel` if that's higher. The separate DB and HTTP middleware only check their own kind of threshold. Invalid options, such as a threshold of 0 or a path that doesn't start with `/`, stop the app at startup.
+The thresholds help the slow or chatty requests (such as N+1 queries) stand out. A summary over a threshold is logged at `Warning`, or at `LogLevel` if that's higher. The separate DB and HTTP middleware only check their own kind of threshold. Durations in configuration use the `TimeSpan` format, `hh:mm:ss.fff`: `"00:00:00.500"` is half a second, while `"500"` would be 500 days.
+
+Invalid options, such as a threshold of 0 or a path that doesn't start with `/`, stop the app at startup. If a configuration reload makes them invalid later, Metronome logs a warning and keeps using the last valid options.
 
 ### EF Core Query Tracking
 

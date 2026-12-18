@@ -1,10 +1,24 @@
-﻿using Microsoft.Extensions.Options;
+﻿using System.Reflection;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace NimblePros.Metronome;
 
-/// <summary>Validates <see cref="MetronomeOptions"/> when the app starts.</summary>
+/// <summary>
+/// Validates <see cref="MetronomeOptions"/>, at startup (<see cref="MetronomeOptionsStartupValidator"/>) and after
+/// each configuration reload (<see cref="MetronomeOptionsSource"/>).
+/// </summary>
 internal sealed class MetronomeOptionsValidator : IValidateOptions<MetronomeOptions>
 {
+  public static readonly MetronomeOptionsValidator Instance = new();
+
+  // Standard headers, such as Content-Type or Set-Cookie, that the header would overwrite.
+  private static readonly HashSet<string> StandardHeaderNames = typeof(HeaderNames)
+    .GetFields(BindingFlags.Public | BindingFlags.Static)
+    .Where(f => f.FieldType == typeof(string))
+    .Select(f => (string)f.GetValue(null)!)
+    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
   public ValidateOptionsResult Validate(string? name, MetronomeOptions options)
   {
     var failures = new List<string>();
@@ -23,6 +37,10 @@ internal sealed class MetronomeOptionsValidator : IValidateOptions<MetronomeOpti
     {
       failures.Add($"{nameof(MetronomeOptions.ResponseHeaderName)} '{options.ResponseHeaderName}' is not a valid HTTP header name.");
     }
+    else if (StandardHeaderNames.Contains(options.ResponseHeaderName))
+    {
+      failures.Add($"{nameof(MetronomeOptions.ResponseHeaderName)} '{options.ResponseHeaderName}' is a standard HTTP header, which it would overwrite.");
+    }
 
     if (options.ExcludePaths is null)
     {
@@ -32,9 +50,11 @@ internal sealed class MetronomeOptionsValidator : IValidateOptions<MetronomeOpti
     {
       foreach (var path in options.ExcludePaths)
       {
-        if (string.IsNullOrEmpty(path) || path[0] != '/')
+        // A trailing '/' wouldn't match the path without it ("/health/" doesn't match "/health"), and "/" alone
+        // would exclude every request.
+        if (string.IsNullOrEmpty(path) || path[0] != '/' || path[^1] == '/')
         {
-          failures.Add($"{nameof(MetronomeOptions.ExcludePaths)} entry '{path}' must start with '/'.");
+          failures.Add($"{nameof(MetronomeOptions.ExcludePaths)} entry '{path}' must start with '/' and must not end with '/'.");
         }
       }
     }

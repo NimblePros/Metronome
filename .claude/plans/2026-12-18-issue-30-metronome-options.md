@@ -1,4 +1,4 @@
-# Issue #30: Add MetronomeOptions with logging, threshold, header, and request filtering options
+﻿# Issue #30: Add MetronomeOptions with logging, threshold, header, and request filtering options
 
 https://github.com/NimblePros/Metronome/issues/30
 
@@ -13,9 +13,9 @@ response header, and request filtering.
 ## Assumptions
 
 - Defaults reproduce today's behavior exactly, so `AddMetronome()` is unchanged for existing apps.
-- The middleware reads options through `IOptionsMonitor<MetronomeOptions>.CurrentValue` (taken as an
-  `InvokeAsync` parameter, like the counters and logger), so reloaded configuration applies to the next
-  request. #31 builds on this for `Enabled`.
+- The middleware reads options through an internal `MetronomeOptionsSource` (wrapping `IOptionsMonitor`) resolved
+  from the request's services, so reloaded configuration applies to the next request and the public `InvokeAsync`
+  signatures don't change. #31 builds on this for `Enabled`.
 - A threshold breach logs at `Warning`, or at `LogLevel` if that is higher (`Error`, `Critical`).
   `LogLevel.None` turns the summary line off, even for breaches.
 - A threshold counts as breached when the value is greater than the threshold (`> 10` calls).
@@ -23,8 +23,9 @@ response header, and request filtering.
 - `ExcludePaths` entries are path prefixes matched by segment and case-insensitively (`PathString.StartsWithSegments`),
   so `/health` excludes `/health` and `/health/ready` but not `/healthz`. Entries must start with `/`.
 - Excluded requests are still counted (counting is per request and cheap), just not logged or given the header.
-- Validation: count thresholds must be > 0, duration thresholds > zero, the header name must be a valid HTTP token,
-  and `ExcludePaths` entries must be non-empty and start with `/`. Validated on start (`ValidateOnStart`).
+- Validation: count thresholds must be > 0, duration thresholds > zero, the header name must be a valid HTTP token
+  and not a standard header, and `ExcludePaths` entries must start with `/` and not end with `/`. Validated at startup
+  by a hosted service (not `ValidateOnStart`; see review notes).
 - The header options only apply to `UseMetronomeLoggingMiddleware`; the separate middleware still don't add a header.
 - Log message templates are unchanged.
 
@@ -63,10 +64,29 @@ Integration tests with `TestServer` and `FakeLogCollector`, as in `MiddlewareAnd
 
 ## Phase 5: Independent review
 
-- [ ] Separate agent with fresh context reviews the full diff against #30 for correctness, missed requirements,
+- [x] Separate agent with fresh context reviews the full diff against #30 for correctness, missed requirements,
       test gaps, regressions, security, and performance.
-- [ ] Address all significant findings, recording any deliberately skipped below.
+- [x] Address all significant findings, recording any deliberately skipped below.
+
+### Review findings
+
+- Fixed: an invalid value from a configuration reload made every request throw. Validation moved out of the options
+  pipeline (a registered `IValidateOptions` also runs inside the reload callback, throwing on the reload thread) into a
+  startup hosted service plus `MetronomeOptionsSource`, which keeps the last valid options and logs one warning.
+- Fixed: the separate middleware evaluated `ShouldTrack` after `_next`; now before, like the combined middleware.
+- Fixed: `ResponseHeaderName` could overwrite standard headers; the validator rejects names in `HeaderNames`.
+- Fixed: test gaps (HTTP middleware exclusion, `LogRequestsWithNoCalls` on excluded paths, header on excluded path,
+  invalid configuration at startup, reload, calling `AddMetronome` twice).
+- Fixed: `ExcludePaths` entries ending in `/` (including `/`) are rejected; README notes the `TimeSpan` format and that
+  a section, not the root, is passed.
+- Fixed by the above: `InvokeAsync` signatures no longer change.
+- Not changed: a reloaded value the binder can't convert (for example `"LogLevel": "Loud"`) throws inside
+  `IOptionsMonitor`'s own reload callback. That is standard .NET options behavior for every bound options type and
+  can't be handled here; `MetronomeOptionsSource` still falls back to the last valid options for later requests.
+- Not changed: `MetronomeOptions` stays unsealed with a `string[]` `ExcludePaths`, which is the conventional shape for
+  bindable options classes.
 
 ## Phase 6: Verification
 
-- [ ] `dotnet build && dotnet test && dotnet format --verify-no-changes` passes after the last change.
+- [x] `dotnet build && dotnet test && dotnet format --verify-no-changes` passes after the last change (format checked on
+      the library and test projects; the sample project has formatting issues on `main` that #22 covers, and CI doesn't run format).

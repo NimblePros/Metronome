@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace NimblePros.Metronome;
 
@@ -21,13 +20,20 @@ public class HttpCallLoggingMiddleware
   public async Task InvokeAsync(
       HttpContext context,
       HttpCallCounter httpCounter,
-      ILogger<HttpCallLoggingMiddleware> logger,
-      IOptionsMonitor<MetronomeOptions> optionsMonitor)
+      ILogger<HttpCallLoggingMiddleware> logger)
   {
+    // Checked before the rest of the pipeline runs, as the combined middleware does, so a rewritten path
+    // or later request state doesn't change which requests are tracked.
+    var options = MetronomeOptionsSource.For(context);
+    if (!options.ShouldTrack(context))
+    {
+      await _next(context);
+      return;
+    }
+
     await _next(context);
 
-    var options = optionsMonitor.CurrentValue;
-    if ((httpCounter.CallCount > 0 || options.LogRequestsWithNoCalls) && options.ShouldTrack(context))
+    if (httpCounter.CallCount > 0 || options.LogRequestsWithNoCalls)
     {
       var level = options.GetSummaryLevel(options.IsHttpThresholdExceeded(httpCounter));
       if (level != LogLevel.None && logger.IsEnabled(level))

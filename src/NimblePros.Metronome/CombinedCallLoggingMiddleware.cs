@@ -1,7 +1,6 @@
 ﻿using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace NimblePros.Metronome;
 
@@ -28,10 +27,9 @@ public class CombinedCallLoggingMiddleware
       HttpContext context,
       DbCallCounter dbCounter,
       HttpCallCounter httpCounter,
-      ILogger<CombinedCallLoggingMiddleware> logger,
-      IOptionsMonitor<MetronomeOptions> optionsMonitor)
+      ILogger<CombinedCallLoggingMiddleware> logger)
   {
-    var options = optionsMonitor.CurrentValue;
+    var options = MetronomeOptionsSource.For(context);
     if (!options.ShouldTrack(context))
     {
       await _next(context);

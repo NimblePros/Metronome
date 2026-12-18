@@ -59,13 +59,13 @@ public class MetronomeOptions
 
   /// <summary>
   /// The name of the response header added by <see cref="MiddlewareExtensions.UseMetronomeLoggingMiddleware"/>.
-  /// Defaults to <see cref="CombinedCallLoggingMiddleware.HeaderName"/>.
+  /// Defaults to <see cref="CombinedCallLoggingMiddleware.HeaderName"/>. It can't be a standard header, such as <c>Content-Type</c>.
   /// </summary>
   public string ResponseHeaderName { get; set; } = CombinedCallLoggingMiddleware.HeaderName;
 
   /// <summary>
   /// Path prefixes, such as <c>/health</c>, of requests that aren't logged or given the response header.
-  /// Each must start with <c>/</c>. They match whole path segments, ignoring case, so <c>/health</c> matches
+  /// Each must start with <c>/</c> and must not end with <c>/</c>. They match whole path segments, ignoring case, so <c>/health</c> matches
   /// <c>/health</c> and <c>/health/ready</c> but not <c>/healthz</c>.
   /// </summary>
   public string[] ExcludePaths { get; set; } = [];

@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace NimblePros.Metronome;
 
@@ -21,13 +20,20 @@ public class DbCallLoggingMiddleware
   public async Task InvokeAsync(
       HttpContext context,
       DbCallCounter dbCounter,
-      ILogger<DbCallLoggingMiddleware> logger,
-      IOptionsMonitor<MetronomeOptions> optionsMonitor)
+      ILogger<DbCallLoggingMiddleware> logger)
   {
+    // Checked before the rest of the pipeline runs, as the combined middleware does, so a rewritten path
+    // or later request state doesn't change which requests are tracked.
+    var options = MetronomeOptionsSource.For(context);
+    if (!options.ShouldTrack(context))
+    {
+      await _next(context);
+      return;
+    }
+
     await _next(context);
 
-    var options = optionsMonitor.CurrentValue;
-    if ((dbCounter.CallCount > 0 || options.LogRequestsWithNoCalls) && options.ShouldTrack(context))
+    if (dbCounter.CallCount > 0 || options.LogRequestsWithNoCalls)
     {
       var level = options.GetSummaryLevel(options.IsDbThresholdExceeded(dbCounter));
       if (level != LogLevel.None && logger.IsEnabled(level))
