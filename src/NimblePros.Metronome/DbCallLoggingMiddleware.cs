@@ -1,11 +1,13 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace NimblePros.Metronome;
 
 /// <summary>
 /// Logs the number and total duration of the database calls made during each request.
 /// Use <see cref="CombinedCallLoggingMiddleware"/> instead to log database and HTTP calls together.
+/// Only the database thresholds in <see cref="MetronomeOptions"/> apply.
 /// </summary>
 public class DbCallLoggingMiddleware
 {
@@ -19,14 +21,20 @@ public class DbCallLoggingMiddleware
   public async Task InvokeAsync(
       HttpContext context,
       DbCallCounter dbCounter,
-      ILogger<DbCallLoggingMiddleware> logger)
+      ILogger<DbCallLoggingMiddleware> logger,
+      IOptionsMonitor<MetronomeOptions> optionsMonitor)
   {
     await _next(context);
 
-    if (dbCounter.CallCount > 0)
+    var options = optionsMonitor.CurrentValue;
+    if ((dbCounter.CallCount > 0 || options.LogRequestsWithNoCalls) && options.ShouldTrack(context))
     {
-      logger.LogInformation("Database calls: {DbCallCount}, Total time: {DbCallDuration} ms",
-        dbCounter.CallCount, dbCounter.TotalTimeSpan.TotalMilliseconds);
+      var level = options.GetSummaryLevel(options.IsDbThresholdExceeded(dbCounter));
+      if (level != LogLevel.None && logger.IsEnabled(level))
+      {
+        logger.Log(level, "Database calls: {DbCallCount}, Total time: {DbCallDuration} ms",
+          dbCounter.CallCount, dbCounter.TotalTimeSpan.TotalMilliseconds);
+      }
     }
   }
 }

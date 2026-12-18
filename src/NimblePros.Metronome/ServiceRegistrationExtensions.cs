@@ -1,14 +1,24 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace NimblePros.Metronome;
 
 public static class ServiceRegistrationExtensions
 {
+  /// <summary>
+  /// Registers the services that count each request's database and HTTP calls, with the default
+  /// <see cref="MetronomeOptions"/>.
+  /// </summary>
   public static IServiceCollection AddMetronome(this IServiceCollection services)
   {
+    services.AddOptions<MetronomeOptions>().ValidateOnStart();
+    services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MetronomeOptions>, MetronomeOptionsValidator>());
+
     // The DB interceptor and HTTP handler find the request's counters through the current HttpContext.
     services.AddHttpContextAccessor();
 
@@ -20,6 +30,30 @@ public static class ServiceRegistrationExtensions
     services.AddTransient<HttpCallCountingHandler>();
     services.AddScoped<HttpCallCounter>();
 
+    return services;
+  }
+
+  /// <summary>
+  /// Registers the services that count each request's database and HTTP calls, and sets <see cref="MetronomeOptions"/> in code.
+  /// </summary>
+  public static IServiceCollection AddMetronome(this IServiceCollection services, Action<MetronomeOptions> configure)
+  {
+    ArgumentNullException.ThrowIfNull(configure);
+    services.AddMetronome();
+    services.Configure(configure);
+    return services;
+  }
+
+  /// <summary>
+  /// Registers the services that count each request's database and HTTP calls, and binds <see cref="MetronomeOptions"/>
+  /// from <paramref name="configuration"/>, usually <c>builder.Configuration.GetSection("Metronome")</c>
+  /// (<see cref="MetronomeOptions.SectionName"/>). Changes to a reloadable source apply to later requests.
+  /// </summary>
+  public static IServiceCollection AddMetronome(this IServiceCollection services, IConfiguration configuration)
+  {
+    ArgumentNullException.ThrowIfNull(configuration);
+    services.AddMetronome();
+    services.Configure<MetronomeOptions>(configuration);
     return services;
   }
 

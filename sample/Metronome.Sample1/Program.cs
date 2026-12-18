@@ -22,7 +22,8 @@ builder.Services.AddDefaultIdentity<IdentityUser>(options => options.SignIn.Requ
     .AddEntityFrameworkStores<ApplicationDbContext>();
 builder.Services.AddRazorPages();
 
-builder.Services.AddMetronome();
+// Options are read from the "Metronome" section of appsettings.json.
+builder.Services.AddMetronome(builder.Configuration.GetSection(MetronomeOptions.SectionName));
 
 builder.Services.AddScoped<IPostsService, PostsService>();
 builder.Services.AddHttpClient<IPostsService, PostsService>()
