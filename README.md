@@ -68,6 +68,7 @@ builder.Services.AddMetronome(builder.Configuration.GetSection("Metronome"));
 ```json
 {
   "Metronome": {
+    "Enabled": true,
     "LogLevel": "Information",
     "LogRequestsWithNoCalls": false,
     "DbCallCountWarningThreshold": 10,
@@ -83,6 +84,7 @@ builder.Services.AddMetronome(builder.Configuration.GetSection("Metronome"));
 
 | Option | Default | Description |
 |---|---|---|
+| `Enabled` | `true` | Turns Metronome on or off. When `false`, requests pass straight through the middleware with no log or header, and database and HTTP calls aren't counted. |
 | `LogLevel` | `Information` | Level of each request's summary. `None` turns the summary off. |
 | `LogRequestsWithNoCalls` | `false` | Also log requests that make no calls, to confirm Metronome is wired up. |
 | `DbCallCountWarningThreshold` | none | Log the summary at `Warning` when a request makes more database calls than this. |
@@ -95,6 +97,8 @@ builder.Services.AddMetronome(builder.Configuration.GetSection("Metronome"));
 | `ShouldTrackRequest` | none | Code only. Return `false` for requests that shouldn't be logged or given the header. |
 
 The thresholds help the slow or chatty requests (such as N+1 queries) stand out. A summary over a threshold is logged at `Warning`, or at `LogLevel` if that's higher. The separate DB and HTTP middleware only check their own kind of threshold. Durations in configuration use the `TimeSpan` format, `hh:mm:ss.fff`: `"00:00:00.500"` is half a second, while `"500"` would be 500 days.
+
+Set `Enabled` to `false` in a configuration source that reloads to switch Metronome off (or back on) without a restart, for example to rule it out while chasing a problem in production.
 
 Invalid options, such as a threshold of 0 or a path that doesn't start with `/`, stop the app at startup. If a configuration reload makes them invalid later, Metronome logs a warning and keeps using the last valid options.
 

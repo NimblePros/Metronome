@@ -5,12 +5,19 @@ namespace NimblePros.Metronome;
 
 internal static class DbCallRecorder
 {
-  /// <summary>Records a call on the current request's <see cref="DbCallCounter"/>, if there is a request.</summary>
+  /// <summary>
+  /// Records a call on the current request's <see cref="DbCallCounter"/>, if there is a request and
+  /// <see cref="MetronomeOptions.Enabled"/> is on.
+  /// </summary>
   public static void RecordCall(IHttpContextAccessor accessor, TimeSpan duration)
   {
     try
     {
-      accessor.HttpContext?.RequestServices?.GetService<DbCallCounter>()?.RecordCall(duration);
+      var services = accessor.HttpContext?.RequestServices;
+      if (services is not null && MetronomeOptionsSource.IsEnabled(services))
+      {
+        services.GetService<DbCallCounter>()?.RecordCall(duration);
+      }
     }
     catch (ObjectDisposedException)
     {

@@ -86,6 +86,40 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
       return "ok";
     });
     _app.MapGet("/none", () => "ok");
+    // Makes one call through the given component and returns the request's counts as "db,http".
+    _app.MapGet("/count/{via}", async (string via, MetronomeIntegrationTests.TestDbContext db,
+      IHttpClientFactory factory, DbCallCounter dbCounter, HttpCallCounter httpCounter) =>
+    {
+      switch (via)
+      {
+        case "ef":
+          await db.Items.CountAsync();
+          break;
+        case "shared-interceptor":
+          // Options built outside the app's container use the shared interceptor.
+          var options = new DbContextOptionsBuilder<MetronomeIntegrationTests.TestDbContext>().UseSqlite(_sqlite);
+          options.AddMetronomeDbTracking();
+          await using (var shared = new MetronomeIntegrationTests.TestDbContext(options.Options))
+          {
+            await shared.Items.CountAsync();
+          }
+          break;
+        case "wrapper":
+          await using (var connection = _sqlite.WithMetronome(ownsConnection: false))
+          await using (var command = connection.CreateCommand())
+          {
+            command.CommandText = "SELECT 1";
+            await command.ExecuteScalarAsync();
+          }
+          break;
+        case "http":
+          await factory.CreateClient().GetAsync("http://stub.test/ping");
+          break;
+        default:
+          throw new ArgumentOutOfRangeException(nameof(via));
+      }
+      return $"{dbCounter.CallCount},{httpCounter.CallCount}";
+    });
     // Any other path makes one database call and one HTTP call.
     _app.MapGet("/{**path}", async (MetronomeIntegrationTests.TestDbContext db, IHttpClientFactory factory) =>
     {
@@ -119,6 +153,7 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
   {
     var options = new MetronomeOptions();
 
+    Assert.True(options.Enabled);
     Assert.Equal(LogLevel.Information, options.LogLevel);
     Assert.False(options.LogRequestsWithNoCalls);
     Assert.Null(options.DbCallCountWarningThreshold);
@@ -400,6 +435,80 @@ public sealed class MetronomeOptionsTests : IAsyncDisposable
     Assert.Equal([LogLevel.Debug, LogLevel.Warning], logs.Select(l => l.Level));
     Assert.True(dbResponse.Headers.Contains("X-Metronome"));
     Assert.False(excludedResponse.Headers.Contains("X-Metronome"));
+  }
+
+  public static TheoryData<string, string> CountingComponents => new()
+  {
+    { "ef", "1,0" },
+    { "shared-interceptor", "1,0" },
+    { "wrapper", "1,0" },
+    { "http", "0,1" },
+  };
+
+  [Theory]
+  [MemberData(nameof(CountingComponents))]
+  public async Task Enabled_CountsCallsThroughEachComponent(string via, string expectedCounts)
+  {
+    var client = await StartAppAsync(_ => { });
+
+    var response = await GetOkAsync(client, $"/count/{via}");
+
+    Assert.Equal(expectedCounts, await response.Content.ReadAsStringAsync());
+  }
+
+  [Theory]
+  [InlineData("ef")]
+  [InlineData("shared-interceptor")]
+  [InlineData("wrapper")]
+  [InlineData("http")]
+  public async Task EnabledFalse_StopsLoggingTheHeaderAndCounting(string via)
+  {
+    var client = await StartAppAsync(options =>
+    {
+      options.Enabled = false;
+      options.LogRequestsWithNoCalls = true;
+    }, app =>
+    {
+      Combined(app);
+      Separate(app);
+    });
+
+    var response = await GetOkAsync(client, $"/count/{via}");
+
+    Assert.Equal("0,0", await response.Content.ReadAsStringAsync());
+    Assert.False(response.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
+    Assert.Empty(LogsFrom<CombinedCallLoggingMiddleware>());
+    Assert.Empty(LogsFrom<DbCallLoggingMiddleware>());
+    Assert.Empty(LogsFrom<HttpCallLoggingMiddleware>());
+  }
+
+  [Fact]
+  public async Task Enabled_SwitchedInReloadedConfiguration_TakesEffectWithoutARestart()
+  {
+    var source = new ReloadableConfigurationSource();
+    source.Provider.Set("Metronome:Enabled", "false");
+    var client = await StartAppWithBuilderAsync(builder =>
+    {
+      ((IConfigurationBuilder)builder.Configuration).Add(source);
+      builder.Services.AddMetronome(builder.Configuration.GetSection(MetronomeOptions.SectionName));
+    });
+
+    var off = await GetOkAsync(client, "/count/shared-interceptor");
+    Assert.Equal("0,0", await off.Content.ReadAsStringAsync());
+    Assert.False(off.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
+    Assert.Empty(LogsFrom<CombinedCallLoggingMiddleware>());
+
+    source.Provider.SetAndReload("Metronome:Enabled", "true");
+    var on = await GetOkAsync(client, "/count/shared-interceptor");
+    Assert.Equal("1,0", await on.Content.ReadAsStringAsync());
+    Assert.True(on.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
+    Assert.Single(LogsFrom<CombinedCallLoggingMiddleware>());
+
+    source.Provider.SetAndReload("Metronome:Enabled", "false");
+    var offAgain = await GetOkAsync(client, "/count/http");
+    Assert.Equal("0,0", await offAgain.Content.ReadAsStringAsync());
+    Assert.False(offAgain.Headers.Contains(CombinedCallLoggingMiddleware.HeaderName));
+    Assert.Single(LogsFrom<CombinedCallLoggingMiddleware>());
   }
 
   public static TheoryData<Action<MetronomeOptions>, string> InvalidOptions => new()
