@@ -6,12 +6,13 @@ namespace NimblePros.Metronome;
 
 /// <summary>
 /// Logs the database and HTTP calls made during each request in a single log statement, and adds
-/// them to the <see cref="HeaderName"/> response header.
+/// them to the <see cref="MetronomeOptions.ResponseHeaderName"/> response header (<see cref="HeaderName"/> by default).
 /// </summary>
 public class CombinedCallLoggingMiddleware
 {
   /// <summary>
-  /// The name of the response header that holds the call counts and durations for the request.
+  /// The default name of the response header that holds the call counts and durations for the request.
+  /// Change it with <see cref="MetronomeOptions.ResponseHeaderName"/>.
   /// </summary>
   public const string HeaderName = "NimblePros.Metronome";
 
@@ -28,20 +29,36 @@ public class CombinedCallLoggingMiddleware
       HttpCallCounter httpCounter,
       ILogger<CombinedCallLoggingMiddleware> logger)
   {
-    context.Response.OnStarting(() =>
+    var options = MetronomeOptionsSource.For(context);
+    if (!options.ShouldTrack(context))
     {
-      context.Response.Headers[HeaderName] = FormatHeader(dbCounter, httpCounter);
-      return Task.CompletedTask;
-    });
+      await _next(context);
+      return;
+    }
+
+    if (options.AddResponseHeader)
+    {
+      var headerName = options.ResponseHeaderName;
+      context.Response.OnStarting(() =>
+      {
+        context.Response.Headers[headerName] = FormatHeader(dbCounter, httpCounter);
+        return Task.CompletedTask;
+      });
+    }
 
     await _next(context);
 
-    if (dbCounter.CallCount > 0 || httpCounter.CallCount > 0)
+    if (dbCounter.CallCount > 0 || httpCounter.CallCount > 0 || options.LogRequestsWithNoCalls)
     {
-      logger.LogInformation(
-        "Database calls: {DbCallCount}, Database time: {DbCallDuration} ms, HTTP calls: {HttpCallCount}, HTTP time: {HttpCallDuration} ms",
-        dbCounter.CallCount, dbCounter.TotalTimeSpan.TotalMilliseconds,
-        httpCounter.CallCount, httpCounter.TotalTimeSpan.TotalMilliseconds);
+      var level = options.GetSummaryLevel(
+        options.IsDbThresholdExceeded(dbCounter) || options.IsHttpThresholdExceeded(httpCounter));
+      if (level != LogLevel.None && logger.IsEnabled(level))
+      {
+        logger.Log(level,
+          "Database calls: {DbCallCount}, Database time: {DbCallDuration} ms, HTTP calls: {HttpCallCount}, HTTP time: {HttpCallDuration} ms",
+          dbCounter.CallCount, dbCounter.TotalTimeSpan.TotalMilliseconds,
+          httpCounter.CallCount, httpCounter.TotalTimeSpan.TotalMilliseconds);
+      }
     }
   }
 
